@@ -198,10 +198,14 @@ fn dataset_info(path: &str) -> Value {
             }
             let pct = |q: f32| sides.get(((sides.len() as f32 - 1.0) * q) as usize).cloned().unwrap_or(0.0);
             let size = first_size(&tr);
-            // smallest common network input keeping the smallest parts >= 16 px
+            // smallest common network input keeping the smallest parts >= 8 px:
+            // job B (parts 8-12 px at 640) learned 31/31 at 640. Bigger inputs
+            // learn more slowly per pass (960: mAP 0.52 vs 0.69 at pass 6; 2.25x
+            // the background points weigh on the class loss), so no bigger than needed.
             let small = pct(0.02);
-            let suggest = [320usize, 480, 640, 800, 960, 1280].into_iter()
-                .find(|&n| size == 0 || small * n as f32 / size as f32 >= 16.0).unwrap_or(1280);
+            // nothing below 640 suggested: untested on real jobs
+            let suggest = [640usize, 800, 960, 1280].into_iter()
+                .find(|&n| size == 0 || small * n as f32 / size as f32 >= 8.0).unwrap_or(1280);
             let (vn, _) = labels(&va);
             let vs_job = p.join("..").join("state.pkl").exists() || p.parent().map(|q| q.join("state.pkl").exists()).unwrap_or(false);
             json!({"ok": true, "names": names, "train": count_images(&tr), "val": count_images(&va),
