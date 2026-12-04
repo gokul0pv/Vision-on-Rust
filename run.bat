@@ -1,5 +1,5 @@
 @echo off
-rem Vision Forge: the window. Builds first if the exe is missing.
+rem Vision on Rust: the window. Builds first if the exe is missing.
 setlocal
 cd /d "%~dp0"
 set "PATH=%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\mingw-binutils\bin;%PATH%"

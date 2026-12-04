@@ -1,4 +1,4 @@
-"""Vision Forge <-> Vision Station, through Vision Station's own code.
+"""Vision on Rust <-> Vision Station, through Vision Station's own code.
 
   python vs_bridge.py prepare <job side folder> <out>
       out/data       training pictures exactly as a "Model teaching run" makes them

@@ -121,7 +121,7 @@ pub fn read(path: &std::path::Path) -> std::io::Result<(Header, Vec<(Vec<usize>,
     std::fs::File::open(path)?.read_to_end(&mut b)?;
     let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
     if b.len() < 8 || &b[..4] != b"VFM1" {
-        return Err(bad("not a vision-forge model"));
+        return Err(bad("not a Vision on Rust model (.vfm)"));
     }
     let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
     let hl = u32_at(4);

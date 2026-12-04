@@ -325,7 +325,7 @@ pub fn export(net: &Net, imgsz: usize, nc: usize, path: &std::path::Path) -> std
     opset.int(2, 17);
     let mut model = Pb::default();
     model.int(1, 8);
-    model.str(2, "vision-forge");
+    model.str(2, "vision-on-rust");
     model.str(3, env!("CARGO_PKG_VERSION"));
     model.msg(7, graph);
     model.msg(8, opset);

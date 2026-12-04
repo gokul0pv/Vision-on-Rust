@@ -391,7 +391,7 @@ fn api(app: &Shared, method: &str, path: &str, query: &str, body: &Value) -> Res
             let dev = burn::prelude::Device::ndarray();
             let (h, net) = weights::load(&model, &dev).map_err(|e| e.to_string())?;
             crate::onnx::export(&net, h.imgsz, h.names.len(), &out).map_err(|e| e.to_string())?;
-            let meta = json!({"classes": h.names, "imgsz": h.imgsz, "producer": "vision-forge", "metrics": h.metrics});
+            let meta = json!({"classes": h.names, "imgsz": h.imgsz, "producer": "vision-on-rust", "metrics": h.metrics});
             let _ = std::fs::write(out.with_extension("json"), serde_json::to_string_pretty(&meta).unwrap());
             Ok(json!({"onnx": out, "bytes": std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0)}))
         }
@@ -522,7 +522,7 @@ fn window(url: &str, app: Shared) -> Result<(), String> {
     use tao::window::WindowBuilder;
     let el = EventLoopBuilder::new().build();
     let win = WindowBuilder::new()
-        .with_title("Vision Forge")
+        .with_title("Vision on Rust")
         .with_inner_size(tao::dpi::LogicalSize::new(1480.0, 920.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(980.0, 640.0))
         .build(&el)
