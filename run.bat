@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0"
 set "PATH=%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\mingw-binutils\bin;%PATH%"
 if not exist target\release\vforge.exe (
-  cargo build --release || goto :fail
+  call build.bat || goto :fail
 )
 rem the WebView2 loader must sit beside the exe (other PCs have none on PATH)
 if not exist target\release\WebView2Loader.dll (

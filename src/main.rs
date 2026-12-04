@@ -44,6 +44,15 @@ fn get<T: std::str::FromStr>(m: &HashMap<String, String>, k: &str, d: T) -> T {
 }
 
 fn main() {
+    // CUDA: NVRTC compiles the kernels and needs CUDA's headers. Without a CUDA
+    // Toolkit, a `cuda\include` folder beside the exe (runtime + CCCL headers
+    // from NVIDIA's PyPI wheels) stands in for it. Set before any thread starts.
+    if std::env::var_os("CUDA_PATH").is_none() {
+        let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cuda")));
+        if let Some(d) = beside.filter(|d| d.join("include").is_dir()) {
+            unsafe { std::env::set_var("CUDA_PATH", d) };
+        }
+    }
     let (cmd, m) = args();
     let r = match cmd.as_str() {
         "train" => cmd_train(&m),

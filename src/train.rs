@@ -53,6 +53,7 @@ pub fn device() -> Device {
     match std::env::var("VFORGE_DEVICE").unwrap_or_default().to_lowercase().as_str() {
         "cpu" | "ndarray" => Device::ndarray(),
         "wgpu" => Device::wgpu(Default::default()),
+        "cuda" => Device::cuda(0),
         _ => Device::vulkan(Default::default()),
     }
 }
@@ -197,6 +198,15 @@ pub fn train(cfg: &TrainCfg) -> Result<Metrics, String> {
             let tbox = Tensor::<3>::from_data(TensorData::new(t.boxes, [bn, n, 4]), &dev);
             let tw = Tensor::<3>::from_data(TensorData::new(t.weight, [bn, n, 1]), &dev);
             let bce = logits.clone().clamp_min(0.0) - logits.clone() * tcls + softplus(logits.abs().neg(), 1.0);
+            // partially labelled pictures: only assigned points teach the classes
+            let bce = if b.partial.iter().any(|&p| p) {
+                let m: Vec<f32> = (0..bn * n)
+                    .map(|i| if !b.partial[i / n] || t.assigned[i] { 1.0 } else { 0.0 })
+                    .collect();
+                bce * Tensor::<3>::from_data(TensorData::new(m, [bn, n, 1]), &dev)
+            } else {
+                bce
+            };
             let cls_loss = bce.sum().div_scalar(norm);
             let box_loss = ((giou(pbox, tbox).neg() + 1.0) * tw).sum().div_scalar(norm);
             let loss = box_loss.clone().mul_scalar(cfg.box_w) + cls_loss.clone().mul_scalar(cfg.cls_w);

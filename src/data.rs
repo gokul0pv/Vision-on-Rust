@@ -15,6 +15,9 @@ pub struct Sample {
     pub img: Vec<u8>, // S*S*3 RGB
     pub boxes: Vec<[f32; 5]>, // class, x1, y1, x2, y2
     pub name: String,
+    /// Only some objects are labelled (a label line `partial`): unlabelled
+    /// places are not background, so they are left out of the class loss.
+    pub partial: bool,
 }
 
 pub struct Dataset {
@@ -209,8 +212,13 @@ fn load_split(images: &Path, size: usize, nc: usize) -> Result<Vec<Sample>, Stri
             let (buf, r) = letterbox(&img, size);
             let lp = labels.join(p.file_stem()?).with_extension("txt");
             let mut boxes = Vec::new();
+            let mut partial = false;
             if let Ok(s) = std::fs::read_to_string(&lp) {
                 for l in s.lines() {
+                    if l.trim() == "partial" {
+                        partial = true;
+                        continue;
+                    }
                     let v: Vec<f32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     if v.len() < 5 || v[0] as usize >= nc {
                         continue;
@@ -231,7 +239,7 @@ fn load_split(images: &Path, size: usize, nc: usize) -> Result<Vec<Sample>, Stri
                     }
                 }
             }
-            Some(Sample { img: buf, boxes, name: p.file_name()?.to_string_lossy().into() })
+            Some(Sample { img: buf, boxes, name: p.file_name()?.to_string_lossy().into(), partial })
         })
         .collect();
     Ok(out.into_iter().flatten().collect())
@@ -247,7 +255,7 @@ pub fn load(data: &Path, size: usize) -> Result<Dataset, String> {
     }
     if val.is_empty() {
         // no test set: test on a tenth of the training pictures (seen ones)
-        val = train.iter().step_by(10).map(|s| Sample { img: s.img.clone(), boxes: s.boxes.clone(), name: s.name.clone() }).collect();
+        val = train.iter().step_by(10).map(|s| Sample { img: s.img.clone(), boxes: s.boxes.clone(), name: s.name.clone(), partial: s.partial }).collect();
     }
     Ok(Dataset { names, train, val, size })
 }
@@ -257,7 +265,19 @@ pub fn load(data: &Path, size: usize) -> Result<Dataset, String> {
 fn mosaic(set: &[Sample], idx: usize, rng: &mut Rng, s: usize) -> (Vec<u8>, Vec<[f32; 5]>) {
     // four pictures on a 2S x 2S canvas, an S x S window cut from it: the
     // parts keep their size, only their surroundings change
-    let picks = [idx, rng.below(set.len()), rng.below(set.len()), rng.below(set.len())];
+    // partners of the same kind: a fully labelled picture never gets an
+    // unlabelled part from a partial one
+    let kind = set[idx].partial;
+    let mut partner = |rng: &mut Rng| {
+        for _ in 0..16 {
+            let k = rng.below(set.len());
+            if set[k].partial == kind {
+                return k;
+            }
+        }
+        idx
+    };
+    let picks = [idx, partner(rng), partner(rng), partner(rng)];
     let cx = rng.range(0.5, 1.5) * s as f32;
     let cy = rng.range(0.5, 1.5) * s as f32;
     let (ox, oy) = ((cx - s as f32 / 2.0).round() as isize, (cy - s as f32 / 2.0).round() as isize);
@@ -500,6 +520,7 @@ pub struct Batch {
     pub x: Vec<f32>,
     pub boxes: Vec<Vec<[f32; 5]>>,
     pub n: usize,
+    pub partial: Vec<bool>,
 }
 
 /// Make one batch's examples side by side on the processor's cores.
@@ -511,5 +532,5 @@ pub fn make_batch(set: &[Sample], ids: &[usize], seed: u64, a: &Aug, use_mosaic:
         .zip(ids.par_iter().enumerate())
         .map(|(out, (j, &i))| example(set, i, seed.wrapping_add(j as u64 * 7919), a, use_mosaic, s, out))
         .collect();
-    Batch { x, boxes, n: ids.len() }
+    Batch { x, boxes, n: ids.len(), partial: ids.iter().map(|&i| set[i].partial).collect() }
 }

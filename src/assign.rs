@@ -28,6 +28,8 @@ pub struct Targets {
     pub weight: Vec<f32>,
     pub fg: usize,
     pub missed: usize,
+    /// [B*N] the point was given to an object
+    pub assigned: Vec<bool>,
 }
 
 /// `scores` [B*N*nc] probabilities, `pred` [B*N*4] boxes, `anchors` [N] (x, y, stride),
@@ -35,7 +37,7 @@ pub struct Targets {
 pub fn assign(scores: &[f32], pred: &[f32], anchors: &[[f32; 3]], gts: &[Vec<[f32; 5]>], nc: usize) -> Targets {
     let n = anchors.len();
     let b = gts.len();
-    let per: Vec<(Vec<f32>, Vec<f32>, Vec<f32>, usize, usize)> = (0..b)
+    let per: Vec<(Vec<f32>, Vec<f32>, Vec<f32>, usize, usize, Vec<bool>)> = (0..b)
         .into_par_iter()
         .map(|bi| {
             let sc = &scores[bi * n * nc..(bi + 1) * n * nc];
@@ -102,23 +104,26 @@ pub fn assign(scores: &[f32], pred: &[f32], anchors: &[[f32; 3]], gts: &[Vec<[f3
             let mut boxes = vec![0f32; n * 4];
             let mut weight = vec![0f32; n];
             let mut fg = 0;
+            let mut assigned = vec![false; n];
             for (ai, &(gi, m, _)) in owner.iter().enumerate() {
                 if gi == usize::MAX {
                     boxes[ai * 4..ai * 4 + 4].copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
                     continue;
                 }
                 fg += 1;
+                assigned[ai] = true;
                 let t = (m / best_m[gi].max(1e-12) * best_o[gi]).clamp(0.0, 1.0);
                 let gt = &g[gi];
                 cls[ai * nc + gt[0] as usize] = t;
                 boxes[ai * 4..ai * 4 + 4].copy_from_slice(&gt[1..5]);
                 weight[ai] = t;
             }
-            (cls, boxes, weight, fg, missed)
+            (cls, boxes, weight, fg, missed, assigned)
         })
         .collect();
-    let mut t = Targets { cls: Vec::with_capacity(b * n * nc), boxes: Vec::with_capacity(b * n * 4), weight: Vec::with_capacity(b * n), fg: 0, missed: 0 };
-    for (c, bx, w, fg, m) in per {
+    let mut t = Targets { cls: Vec::with_capacity(b * n * nc), boxes: Vec::with_capacity(b * n * 4), weight: Vec::with_capacity(b * n), fg: 0, missed: 0, assigned: Vec::with_capacity(b * n) };
+    for (c, bx, w, fg, m, a) in per {
+        t.assigned.extend(a);
         t.cls.extend(c);
         t.boxes.extend(bx);
         t.weight.extend(w);

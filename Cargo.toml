@@ -10,7 +10,7 @@ name = "vforge"
 path = "src/main.rs"
 
 [dependencies]
-burn = { version = "=0.22.1", default-features = false, features = ["std", "optim", "autodiff", "vulkan", "wgpu", "ndarray", "autotune", "fusion"] }
+burn = { version = "=0.22.1", default-features = false, features = ["std", "optim", "autodiff", "vulkan", "wgpu", "ndarray", "autotune", "fusion", "cuda", "persistence"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rayon = "1.10"
 serde = { version = "1", features = ["derive"] }
@@ -44,3 +44,9 @@ strip = "symbols"          # 240 MB -> 137 MB
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# cubecl-cuda with its LLVM/pliron PTX backend made optional (feature "llvm",
+# off): LLVM's Windows bundle is MSVC-built and does not link with the GNU
+# toolchain. Kernels go through CUDA C++ and NVRTC instead. See vendor/README.md.
+[patch.crates-io]
+cubecl-cuda = { path = "vendor/cubecl-cuda" }
