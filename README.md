@@ -115,14 +115,27 @@ The exported ONNX has Vision Station's detector layout:
 - output `output0`: [1, 4 + classes, N]: centre x, centre y, width and
   height, then each class's probability
 
-`VFORGE_DEVICE` = `vulkan` (default, any modern GPU) | `wgpu` | `cpu`.
+`VFORGE_DEVICE` = `vulkan` (default, any modern GPU) | `cuda` | `wgpu` | `cpu`.
+
+A label file may contain a line `partial`, meaning only some of that
+picture's objects are labelled:
+- its unlabelled places are left out of the class loss instead of being
+  taught as background;
+- mosaics never mix it with fully labelled pictures.
+
+Use it for your own boards, where only the checked parts are boxed.
 
 ## Build (this PC: Rust GNU toolchain, no MSVC)
 
-```
-set PATH=%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\mingw-binutils\bin;%PATH%
-cargo build --release
-```
+`build.bat` (what `run.bat` calls when there is no exe yet). It needs:
+- the Rust GNU toolchain
+- MSYS2 binutils in `%LOCALAPPDATA%\mingw-binutils`
+- GCC in `%LOCALAPPDATA%\mingw-gcc` (winlibs 16.2, msvcrt build), for the C
+  code of the kernel and autotune disk cache (burn feature `persistence`)
+
+Backends: `VFORGE_DEVICE` = `vulkan` (default) | `cuda` | `wgpu` | `cpu`. CUDA
+runs without a CUDA Toolkit: see [vendor/README.md](vendor/README.md) for the
+patched cubecl-cuda and the files it needs beside the exe.
 
 The repo already handles these traps:
 
