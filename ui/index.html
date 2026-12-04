@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision Forge</title>
+<style>
+:root {
+  --bg: #0d1015; --panel: #12171e; --inner: #1a212b; --line: #222a35; --line2: #2b3542;
+  --text: #c9d1db; --bright: #e8edf3; --dim: #6f7b8a; --amber: #f0b429; --blue: #4aa3ff;
+  --green: #3ddc84; --red: #ff6b6b; --r: 10px;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--text); font: 13px/1.4 Inter, "Segoe UI", sans-serif; display: grid; grid-template-rows: 46px 1fr; overflow: hidden; }
+button, input, select { font: inherit; color: inherit; }
+.top { display: flex; align-items: center; gap: 18px; padding: 0 18px; border-bottom: 1px solid var(--line); background: #10141a; min-width: 0; }
+.brand { font-weight: 700; letter-spacing: .06em; color: var(--bright); white-space: nowrap; }
+.k { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.v { color: var(--bright); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.led { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
+.led.run { background: var(--amber); box-shadow: 0 0 8px var(--amber); animation: blink 1.2s ease-in-out infinite; }
+.led.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.led.bad { background: var(--red); box-shadow: 0 0 8px var(--red); }
+@keyframes blink { 50% { opacity: .35; } }
+.main { display: grid; grid-template-columns: 210px 1fr; gap: 12px; padding: 12px; min-height: 0; }
+.panel { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); padding: 14px; min-height: 0; min-width: 0; }
+h3 { font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-weight: 600; margin-bottom: 10px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+h3 span:last-child { text-transform: none; letter-spacing: .02em; }
+.rail { display: flex; flex-direction: column; }
+.step { display: flex; gap: 10px; align-items: center; padding: 10px; border-radius: 7px; color: #8e99a8; margin-bottom: 4px; cursor: pointer; border: 1px solid transparent; background: none; text-align: left; width: 100%; }
+.step:hover { background: #161c24; }
+.step.on { background: var(--inner); color: var(--bright); border-color: var(--line2); }
+.n { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #3a4554; display: grid; place-items: center; font-size: 11px; flex: none; }
+.step.on .n { border-color: var(--amber); color: var(--amber); }
+.step.done .n { background: #1f3b2c; border-color: var(--green); color: var(--green); }
+.step .tag { margin-left: auto; font-size: 11px; color: var(--dim); }
+.view { display: none; min-height: 0; min-width: 0; }
+.view.on { display: grid; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); font-weight: 600; text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { text-align: right; padding: 7px 8px; border-bottom: 1px solid #1a2029; }
+th:first-child, td:first-child { text-align: left; }
+tr.best td { color: var(--amber); }
+.kv td { padding: 6px 4px; }
+.kv td:first-child { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.btn { border: 1px solid var(--line2); background: var(--inner); color: var(--bright); border-radius: 7px; padding: 8px 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: #3d4a5b; background: #1e2631; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.p { background: var(--amber); color: #111; border-color: var(--amber); }
+.btn.p:hover:not(:disabled) { background: #f5c14d; }
+.btn.stop { background: #3a1d1f; border-color: #6b2c30; color: #ffb3b3; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.in { background: #0f1318; border: 1px solid var(--line2); border-radius: 7px; padding: 8px 10px; color: var(--bright); outline: none; min-width: 0; width: 100%; }
+.in:focus { border-color: var(--amber); }
+.in:disabled, input[type=range]:disabled { opacity: .5; }
+.row { display: flex; gap: 8px; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.stats div { padding: 12px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.stats div:last-child { border: 0; }
+.stats b { display: block; font-size: 22px; color: var(--bright); font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { height: 4px; background: var(--inner); border-radius: 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--amber); transition: width .4s; }
+.muted { color: var(--dim); }
+.good { color: var(--green); font-weight: 600; }
+.badv { color: var(--red); font-weight: 600; }
+.note { padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--inner); color: var(--text); }
+.note.err { border-color: #6b2c30; background: #2a1517; color: #ffc9c9; white-space: pre-wrap; max-height: 160px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; }
+.scroll { overflow: auto; min-height: 0; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; background: #0f1318; }
+.thumbs img:hover { border-color: var(--amber); }
+.plist button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: none; border-radius: 6px; cursor: pointer; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.plist button:hover { background: #161c24; }
+.plist button.on { background: var(--inner); color: var(--amber); }
+.stage { position: relative; display: grid; place-items: center; min-height: 0; background: #0f1318; border-radius: 8px; overflow: hidden; }
+.stage svg { max-width: 100%; max-height: 100%; }
+.legend { display: inline-flex; gap: 12px; align-items: center; }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+select.in { appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.toast { position: fixed; right: 18px; bottom: 18px; background: var(--inner); border: 1px solid var(--line2); border-radius: 8px; padding: 10px 14px; color: var(--bright); opacity: 0; transform: translateY(8px); transition: .25s; pointer-events: none; max-width: 520px; }
+.toast.on { opacity: 1; transform: none; }
+.toast.err { border-color: #6b2c30; color: #ffc9c9; }
+input[type=range] { accent-color: var(--amber); }
+.mono { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="brand">VISION FORGE</span>
+  <span class="k">Pictures</span><span class="v" id="topData">—</span>
+  <span class="k">Device</span><span class="v" id="topDev">—</span>
+  <span style="flex:1"></span>
+  <span class="led" id="led"></span><span class="v" id="status">READY</span><span class="k" id="statusSub"></span>
+</div>
+<div class="main">
+  <div class="panel rail">
+    <h3>Steps</h3>
+    <button class="step on" data-view="pictures"><span class="n">1</span>Pictures<span class="tag" id="tagPics"></span></button>
+    <button class="step" data-view="train"><span class="n">2</span>Train<span class="tag" id="tagTrain"></span></button>
+    <button class="step" data-view="check"><span class="n">3</span>Check</button>
+    <button class="step" data-view="export"><span class="n">4</span>Export</button>
+    <div style="flex:1"></div>
+    <h3>Model</h3>
+    <select class="in" id="runSel" title="Trained models"></select>
+    <div class="muted" style="margin-top:8px;font-size:12px" id="runInfo"></div>
+  </div>
+
+  <!-- ===================== PICTURES ===================== -->
+  <section class="view on" id="v-pictures" style="grid-template-rows:auto auto 1fr;gap:12px">
+    <div class="panel">
+      <h3><span>Pictures folder</span><span class="muted">images/train, images/val + labels (YOLO text format)</span></h3>
+      <div class="row"><input class="in grow" id="dataPath" placeholder="Folder with images/ and labels/, or a data.yaml"><button class="btn" id="browseData">Browse…</button><button class="btn" id="useData">Use</button></div>
+      <div style="height:12px"></div>
+      <h3><span>…or make them from a Vision Station job</span><span class="muted">exactly as a Model teaching run does</span></h3>
+      <div class="row"><input class="in grow" id="sidePath" placeholder="Job side folder, e.g. …\projects\my_job\sides\job_1"><button class="btn" id="browseSide">Browse…</button><button class="btn p" id="makePics">Make pictures</button></div>
+      <div style="margin-top:10px;display:none" id="prepBox"><div class="row"><span id="prepText" class="grow muted"></span></div><div class="bar" style="margin-top:6px"><i id="prepBar"></i></div></div>
+    </div>
+    <div class="stats" id="dsStats">
+      <div><span class="k">Training pictures</span><b id="dsTrain">—</b></div>
+      <div><span class="k">Test pictures</span><b id="dsVal">—</b></div>
+      <div><span class="k">Objects</span><b id="dsBoxes">—</b></div>
+      <div><span class="k">Classes</span><b id="dsClasses">—</b></div>
+      <div><span class="k">Source</span><b id="dsSrc">—</b></div>
+    </div>
+    <div class="panel scroll"><h3><span>Test pictures</span><span class="muted">click one to check it</span></h3><div class="thumbs" id="thumbs"></div></div>
+  </section>
+
+  <!-- ===================== TRAIN ===================== -->
+  <section class="view" id="v-train" style="grid-template-columns:230px 1fr;gap:12px">
+    <div class="panel" style="display:flex;flex-direction:column;gap:12px">
+      <h3>Settings</h3>
+      <div class="field"><label>Model size</label><select class="in" id="sSize">
+        <option value="t">t · tiny · 1.5 M</option><option value="n">n · nano · 2.9 M</option><option value="s">s · small · 6 M</option><option value="m">m · medium · 13 M</option><option value="l">l · large · 30 M</option></select></div>
+      <div class="field"><label>Network input (px)</label><select class="in" id="sImgsz"><option>320</option><option>480</option><option>640</option><option>800</option><option>960</option><option>1280</option></select>
+        <div class="muted" style="font-size:12px" id="imgszHint"></div></div>
+      <div class="row"><div class="field grow"><label>Epochs</label><input class="in" id="sEpochs" type="number" min="1" max="500"></div><div class="field grow"><label>Batch</label><input class="in" id="sBatch" type="number" min="1" max="64"></div></div>
+      <div class="field"><label>Missing-part practice <span id="sEraseV"></span></label><input id="sErase" type="range" min="0" max="0.3" step="0.05"></div>
+      <div class="field"><label>Mosaic <span id="sMosaicV"></span></label><input id="sMosaic" type="range" min="0" max="1" step="0.1"></div>
+      <div class="field"><label>Start from</label><select class="in" id="sStart"><option value="">scratch</option></select></div>
+      <div style="flex:1"></div>
+      <div class="bar"><i id="trBar"></i></div>
+      <div class="muted" id="trText" style="font-size:12px;min-height:18px"></div>
+      <button class="btn p" id="trainBtn">Train</button>
+    </div>
+    <div style="display:grid;grid-template-rows:auto minmax(200px,1fr) minmax(160px,.9fr);gap:12px;min-height:0">
+      <div class="stats">
+        <div><span class="k">mAP50-95 best</span><b id="stMap">—</b></div>
+        <div><span class="k">mAP50</span><b id="stMap50">—</b></div>
+        <div><span class="k">Precision</span><b id="stP">—</b></div>
+        <div><span class="k">Recall</span><b id="stR">—</b></div>
+        <div><span class="k">Epoch</span><b id="stEp">—</b></div>
+      </div>
+      <div class="panel" style="display:grid;grid-template-rows:auto 1fr">
+        <h3><span>Training trace</span><span class="legend"><span><i class="sw" style="background:var(--amber)"></i>mAP50-95</span><span><i class="sw" style="background:var(--blue)"></i>mAP50</span><span><i class="sw" style="background:var(--dim)"></i>box loss</span></span></h3>
+        <div id="chart" style="min-height:0"></div>
+      </div>
+      <div class="panel scroll"><h3><span>Epochs</span><span id="bestTxt"></span></h3>
+        <table><thead><tr><th>Epoch</th><th>mAP50-95</th><th>mAP50</th><th>P</th><th>R</th><th>Box loss</th><th>Cls loss</th><th>Time</th></tr></thead><tbody id="epRows"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== CHECK ===================== -->
+  <section class="view" id="v-check" style="grid-template-columns:220px 1fr 380px;gap:12px">
+    <div class="panel" style="display:grid;grid-template-rows:auto 1fr;min-height:0"><h3><span>Test pictures</span><span id="pcount"></span></h3><div class="plist scroll" id="plist"></div></div>
+    <div class="panel" style="display:grid;grid-template-rows:auto 1fr auto;gap:10px;min-height:0">
+      <h3><span id="picName">Choose a picture</span><span id="picInfo"></span></h3>
+      <div class="stage" id="stage"></div>
+      <div class="row"><span class="k">Confidence ≥</span><input type="range" id="conf" min="0.05" max="0.95" step="0.05" value="0.35" class="grow"><span id="confV" class="v" style="width:40px">0.35</span>
+        <label class="row muted" style="gap:6px"><input type="checkbox" id="showLabels" checked>labels</label><button class="btn" id="openPic">Open picture…</button></div>
+    </div>
+    <div style="display:grid;grid-template-rows:auto 1fr;gap:12px;min-height:0">
+      <div class="panel"><h3><span>Found</span><span id="foundN"></span></h3><div class="scroll" style="max-height:260px"><table><tbody id="foundRows"></tbody></table></div></div>
+      <div class="panel" style="display:flex;flex-direction:column;gap:10px"><h3><span>Vision Station test</span><span class="muted" id="vsWhen"></span></h3>
+        <table id="vsTable"><thead><tr><th></th><th>Current</th><th>Vision Forge</th></tr></thead><tbody id="vsRows"><tr><td colspan="3" class="muted">Not run yet for this model.</td></tr></tbody></table>
+        <div class="muted" style="font-size:12px" id="vsText">Vision Station's own teaching-run test: every check found on the good pictures and on moved copies, painted-out parts not found.</div>
+        <div style="flex:1"></div><button class="btn p" id="vsBtn">Run Vision Station test</button></div>
+    </div>
+  </section>
+
+  <!-- ===================== EXPORT ===================== -->
+  <section class="view" id="v-export" style="grid-template-rows:auto auto 1fr;gap:12px;align-content:start">
+    <div class="panel"><h3>Export</h3>
+      <table class="kv"><tbody id="exInfo"></tbody></table>
+      <div style="height:12px"></div>
+      <div class="row"><button class="btn p" id="exBtn">Export ONNX</button><span class="muted" id="exText"></span></div>
+    </div>
+    <div class="panel"><h3>For Vision Station</h3>
+      <div class="muted" style="max-width:900px">The ONNX file has Vision Station's detector layout: input <span class="v">images</span> [1, 3, S, S] RGB 0…1, output <span class="v">output0</span> [1, 4 + classes, N] — centre x, centre y, width, height in input pixels, then each class's probability. A network input smaller than the 1280 px teaching tiles is used with zoom = input / 1280 in the job's model.json.</div>
+    </div>
+    <div class="panel"><h3>Licence</h3><div class="muted" style="max-width:900px">Network, training and export are this project's own code (MIT or Apache-2.0) on the burn library (MIT or Apache-2.0). The weights are trained from scratch on your pictures and are yours. No Ultralytics code or weights are used.</div></div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const S = { settings: {}, ds: null, runs: [], run: null, live: [], liveRun: null, next: 0, job: "", epochs: 0, batch: null, pics: [], pic: null, pred: null };
+
+async function call(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(msg, err) {
+  const t = $("toast"); t.textContent = msg; t.className = "toast on" + (err ? " err" : "");
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = "toast"), err ? 6000 : 2600);
+}
+const f3 = (v) => (v == null || isNaN(v) ? "—" : Number(v).toFixed(3));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const base = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";
+const fileUrl = (p) => "/api/file?path=" + encodeURIComponent(p);
+
+// ---------------------------------------------------------------- views
+document.querySelectorAll(".step").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+function show(v) {
+  document.querySelectorAll(".step").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+  document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
+  if (v === "train") drawChart();
+  if (v === "check") { loadPics(); renderVs(); if (S.pic) predict(); }
+  if (v === "export") renderExport();
+}
+
+// ---------------------------------------------------------------- settings
+async function saveSettings(p) { S.settings = await call("POST", "/api/settings", p); }
+function fillSettings() {
+  const s = S.settings;
+  $("sSize").value = s.size; $("sImgsz").value = String(s.imgsz); $("sEpochs").value = s.epochs; $("sBatch").value = s.batch;
+  $("sErase").value = s.erase; $("sMosaic").value = s.mosaic; sliders();
+  $("dataPath").value = s.data || "";
+}
+function imgszHint() {
+  const d = S.ds, el = $("imgszHint");
+  if (!d || !d.picture_size) { el.textContent = ""; return; }
+  const n = +$("sImgsz").value, k = n / d.picture_size;
+  const px = d.smallest * k;
+  el.innerHTML = `smallest parts ${Math.round(d.smallest)} px in ${d.picture_size} px pictures → <b style="color:${px >= 16 ? "var(--green)" : "var(--amber)"}">${px.toFixed(0)} px</b> here` +
+    (n !== d.suggest_imgsz ? ` · suggested <a href="#" id="useSug" style="color:var(--amber)">${d.suggest_imgsz}</a>` : " · suggested");
+  const a = $("useSug"); if (a) a.onclick = (e) => { e.preventDefault(); $("sImgsz").value = String(d.suggest_imgsz); $("sImgsz").dispatchEvent(new Event("change")); };
+}
+function sliders() { $("sEraseV").textContent = Math.round($("sErase").value * 100) + " %"; $("sMosaicV").textContent = Math.round($("sMosaic").value * 100) + " %"; }
+["sSize", "sImgsz", "sEpochs", "sBatch", "sErase", "sMosaic"].forEach((id) => $(id).addEventListener("change", () => {
+  sliders(); imgszHint();
+  saveSettings({ size: $("sSize").value, imgsz: +$("sImgsz").value, epochs: +$("sEpochs").value, batch: +$("sBatch").value, erase: +$("sErase").value, mosaic: +$("sMosaic").value });
+}));
+["sErase", "sMosaic"].forEach((id) => $(id).addEventListener("input", sliders));
+
+// ---------------------------------------------------------------- pictures
+async function useData(path) {
+  if (!path) return;
+  const d = await call("GET", "/api/dataset?path=" + encodeURIComponent(path));
+  if (!d.ok) { toast(d.error, true); return; }
+  S.ds = d; S.dsPath = path; $("dataPath").value = path;
+  await saveSettings({ data: path });
+  await renderDs();
+}
+function renderDs() {
+  const d = S.ds;
+  $("topData").textContent = d ? base(S.dsPath.replace(/[\\/]data$/, "")) : "—";
+  $("tagPics").textContent = d ? d.train : "";
+  document.querySelector('[data-view="pictures"]').classList.toggle("done", !!d);
+  if (!d) return;
+  $("dsTrain").textContent = d.train; $("dsVal").textContent = d.val; $("dsBoxes").textContent = d.train_boxes + d.val_boxes;
+  $("dsClasses").textContent = d.names.join(", "); $("dsSrc").textContent = d.from_vs ? "Vision Station" : "folder";
+  imgszHint();
+  return call("GET", "/api/pictures?split=val&path=" + encodeURIComponent(S.dsPath)).then((list) => {
+    S.pics = list;
+    $("thumbs").innerHTML = list.slice(0, 60).map((p, i) => `<img loading="lazy" src="${fileUrl(p)}" data-i="${i}" title="${esc(base(p))}">`).join("");
+  });
+}
+$("thumbs").addEventListener("click", (e) => { const i = e.target.dataset.i; if (i == null) return; S.pic = S.pics[+i]; show("check"); });
+$("useData").onclick = () => useData($("dataPath").value.trim()).catch((e) => toast(e.message, true));
+$("browseData").onclick = async () => { const r = await call("POST", "/api/browse", { kind: "folder" }); if (r.path) useData(r.path); };
+$("browseSide").onclick = async () => { const r = await call("POST", "/api/browse", { kind: "folder" }); if (r.path) $("sidePath").value = r.path; };
+$("makePics").onclick = async () => {
+  try { const r = await call("POST", "/api/prepare", { side: $("sidePath").value.trim() }); S.prepOut = r.out; startPoll(); $("prepBox").style.display = ""; $("prepText").textContent = "Starting Vision Station…"; }
+  catch (e) { toast(e.message, true); }
+};
+
+// ---------------------------------------------------------------- runs
+async function loadRuns(select) {
+  S.runs = await call("GET", "/api/runs");
+  const sel = $("runSel");
+  sel.innerHTML = S.runs.length ? S.runs.map((r, i) => `<option value="${i}">${esc(r.name)}</option>`).join("") : "<option>No model yet</option>";
+  $("sStart").innerHTML = '<option value="">scratch</option>' + S.runs.map((r) => `<option value="${esc(r.dir)}\\best.vfm">${esc(r.name)}</option>`).join("");
+  let i = S.runs.findIndex((r) => r.dir === (select || S.settings.run));
+  if (i < 0) i = 0;
+  sel.value = String(i);
+  pickRun(S.runs[i] || null);
+}
+$("runSel").onchange = () => pickRun(S.runs[+$("runSel").value]);
+function pickRun(r) {
+  S.run = r;
+  if (r) saveSettings({ run: r.dir });
+  const h = r && r.header;
+  $("runInfo").innerHTML = h ? `${esc(h.spec.size)} · ${h.imgsz} px · ${h.names.length} classes<br>best epoch ${h.epoch} · ${f3(h.metrics.map)}` : "";
+  $("tagTrain").textContent = h ? f3(h.metrics.map) : "";
+  document.querySelector('[data-view="train"]').classList.toggle("done", !!h);
+  if (S.job !== "train") renderTrain();
+  renderVs(); renderExport();
+  if (S.pic && document.getElementById("v-check").classList.contains("on")) predict();
+}
+
+// ---------------------------------------------------------------- train
+function epochsShown() {
+  if (S.job === "train" || (S.liveRun && S.liveRun === (S.run && S.run.dir))) return S.live;
+  return (S.run && S.run.log || []).filter((e) => e.t === "epoch");
+}
+function renderTrain() {
+  const ep = epochsShown();
+  const best = ep.reduce((b, e) => (!b || e.metrics.map > b.metrics.map ? e : b), null);
+  const last = ep[ep.length - 1];
+  $("stMap").textContent = best ? f3(best.metrics.map) : "—";
+  $("stMap50").textContent = last ? f3(last.metrics.map50) : "—";
+  $("stP").textContent = last ? f3(last.metrics.precision) : "—";
+  $("stR").textContent = last ? f3(last.metrics.recall) : "—";
+  $("stEp").textContent = last ? `${last.epoch} / ${last.epochs}` : "—";
+  $("bestTxt").textContent = best ? `best epoch ${best.epoch} · ${f3(best.metrics.map)}` : "";
+  $("epRows").innerHTML = ep.slice().reverse().map((e) => `<tr class="${best && e.epoch === best.epoch ? "best" : ""}"><td>${e.epoch}</td><td>${f3(e.metrics.map)}</td><td>${f3(e.metrics.map50)}</td><td>${f3(e.metrics.precision)}</td><td>${f3(e.metrics.recall)}</td><td>${f3(e.loss.box)}</td><td>${f3(e.loss.cls)}</td><td>${Math.round(e.seconds)} s</td></tr>`).join("");
+  drawChart();
+}
+function drawChart() {
+  const el = $("chart"); const ep = epochsShown();
+  const W = Math.max(300, el.clientWidth), H = Math.max(120, el.clientHeight);
+  const n = Math.max(ep.length ? ep[0].epochs : S.epochs || 10, 2);
+  const x = (i) => 30 + (W - 40) * (i - 1) / (n - 1);
+  const y = (v) => 6 + (H - 22) * (1 - v);
+  const line = (vals) => vals.map((v, i) => `${i ? "L" : "M"}${x(i + 1).toFixed(1)},${y(Math.max(0, Math.min(1, v))).toFixed(1)}`).join(" ");
+  const lmax = Math.max(1e-6, ...ep.map((e) => e.loss.box));
+  let g = "";
+  for (let k = 0; k <= 4; k++) { const v = k / 4; g += `<line x1="30" x2="${W - 10}" y1="${y(v)}" y2="${y(v)}" stroke="#1d242e"/><text x="0" y="${y(v) + 4}" fill="#56606d" font-size="10">${v.toFixed(2)}</text>`; }
+  g += `<rect x="30" y="${y(1)}" width="${W - 40}" height="${y(0.9) - y(1)}" fill="#3ddc84" opacity=".06"/><line x1="30" x2="${W - 10}" y1="${y(0.9)}" y2="${y(0.9)}" stroke="#3ddc84" stroke-dasharray="4 4" opacity=".45"/>`;
+  if (ep.length) {
+    g += `<path d="${line(ep.map((e) => (e.loss.box / lmax) * 0.95))}" fill="none" stroke="#6f7b8a" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+    g += `<path d="${line(ep.map((e) => e.metrics.map50))}" fill="none" stroke="#4aa3ff" stroke-width="1.6"/>`;
+    g += `<path d="${line(ep.map((e) => e.metrics.map))}" fill="none" stroke="#f0b429" stroke-width="2.2" stroke-linejoin="round"/>`;
+    const l = ep[ep.length - 1]; g += `<circle cx="${x(ep.length)}" cy="${y(l.metrics.map)}" r="3.5" fill="#f0b429"/>`;
+  } else {
+    g += `<text x="${W / 2}" y="${H / 2}" fill="#56606d" text-anchor="middle">No training yet — choose pictures, then Train.</text>`;
+  }
+  el.innerHTML = `<svg width="${W}" height="${H}">${g}</svg>`;
+}
+window.addEventListener("resize", () => { drawChart(); if (S.pred) drawPic(); });
+$("trainBtn").onclick = async () => {
+  if (S.job === "train") { await call("POST", "/api/stop"); return; }
+  if (!S.ds) { toast("Choose the pictures first (step 1).", true); show("pictures"); return; }
+  try {
+    const r = await call("POST", "/api/train", { data: S.dsPath, size: $("sSize").value, imgsz: +$("sImgsz").value, epochs: +$("sEpochs").value, batch: +$("sBatch").value, erase: +$("sErase").value, mosaic: +$("sMosaic").value, start: $("sStart").value });
+    S.liveRun = r.out; S.live = []; S.epochs = +$("sEpochs").value; S.trainStart = Date.now();
+    startPoll();
+  } catch (e) { toast(e.message, true); }
+};
+
+// ---------------------------------------------------------------- events
+function startPoll() { if (!S.polling) { S.polling = true; poll(); } }
+async function poll() {
+  try {
+    const r = await call("GET", "/api/events?since=" + S.next);
+    if (r.next < S.next) S.next = 0;
+    S.next = r.next; S.job = r.job;
+    for (const e of r.events) onEvent(e);
+    status();
+    if (!r.job) { S.polling = false; return; }
+  } catch (e) { /* the window is closing */ }
+  setTimeout(poll, 700);
+}
+function onEvent(e) {
+  if (e.t === "begin") { S.lastJob = e.job; S.err = null; if (e.job === "train") { S.live = []; S.batch = null; } }
+  if (e.t === "start") { S.epochs = e.epochs; S.batches = e.batches; S.trainStart = Date.now(); }
+  if (e.t === "batch") S.batch = e;
+  if (e.t === "epoch") { S.live.push(e); S.batch = null; renderTrain(); }
+  if (e.t === "progress") {
+    $("prepBox").style.display = ""; $("prepBar").style.width = Math.round(e.frac * 100) + "%";
+    $("prepText").textContent = `${e.stage}${e.detail ? " · " + e.detail : ""}`;
+    $("vsText").textContent = e.detail || e.stage;
+  }
+  if (e.t === "prepared") { $("prepText").textContent = `Made ${e.tiles.train} training and ${e.tiles.val} test pictures for ${e.checks} checks in ${Math.round(e.seconds)} s.`; $("prepBar").style.width = "100%"; useData(e.data); }
+  if (e.t === "vscheck") { loadRuns(S.run && S.run.dir).then(() => { renderVs(); toast("Vision Station test done."); }); }
+  if (e.t === "error") { S.err = e.message; toast(String(e.message).split("\n").pop(), true); }
+  if (e.t === "end") {
+    if (e.job === "train") { loadRuns(S.liveRun).then(() => { if (e.code === 0) toast("Training finished."); }); }
+    if (e.job === "vscheck") $("vsBtn").disabled = false;
+  }
+}
+function status() {
+  const led = $("led"); const busy = !!S.job;
+  led.className = "led " + (busy ? "run" : S.err ? "bad" : S.run ? "ok" : "");
+  const names = { train: "TRAINING", prepare: "MAKING PICTURES", vscheck: "VISION STATION TEST" };
+  $("status").textContent = busy ? names[S.job] || S.job.toUpperCase() : S.err ? "STOPPED" : S.run ? "MODEL READY" : "READY";
+  let sub = "";
+  if (S.job === "train") {
+    const done = S.live.length, tot = S.epochs || 1;
+    const frac = (done + (S.batch ? S.batch.batch / S.batch.batches : 0)) / tot;
+    $("trBar").style.width = Math.round(frac * 100) + "%";
+    // time left from the measured epochs (the first one also tunes the card)
+    const secs = S.live.map((e) => e.seconds);
+    const per = secs.length > 1 ? secs.slice(1).reduce((a, b) => a + b, 0) / (secs.length - 1) : secs[0] || null;
+    const eta = per ? Math.max(0, (tot - done - (S.batch ? S.batch.batch / S.batch.batches : 0)) * per) : null;
+    sub = `epoch ${Math.min(done + 1, tot)} / ${tot}` + (eta != null ? ` · ${Math.ceil(eta / 60)} min left` : " · tuning the graphics card…");
+    $("trText").textContent = sub;
+  } else if (!busy) { $("trBar").style.width = S.run ? "100%" : "0"; $("trText").textContent = S.err && S.lastJob === "train" ? "Stopped: " + String(S.err).split("\n").pop() : ""; }
+  $("statusSub").textContent = sub;
+  $("trainBtn").textContent = S.job === "train" ? "Stop" : "Train";
+  $("trainBtn").className = "btn " + (S.job === "train" ? "stop" : "p");
+  $("trainBtn").disabled = busy && S.job !== "train";
+  $("makePics").disabled = busy; $("vsBtn").disabled = busy;
+  ["sSize", "sImgsz", "sEpochs", "sBatch", "sErase", "sMosaic", "sStart"].forEach((id) => ($(id).disabled = S.job === "train"));
+}
+
+// ---------------------------------------------------------------- check
+function loadPics() {
+  const list = S.pics || [];
+  $("pcount").textContent = list.length || "";
+  $("plist").innerHTML = list.map((p, i) => `<button data-i="${i}" class="${p === S.pic ? "on" : ""}">${esc(base(p))}</button>`).join("") || '<div class="muted">Choose pictures in step 1, or open one.</div>';
+}
+$("plist").addEventListener("click", (e) => { const i = e.target.dataset.i; if (i == null) return; S.pic = S.pics[+i]; loadPics(); predict(); });
+$("openPic").onclick = async () => { const r = await call("POST", "/api/browse", { kind: "file", filter: "image" }); if (r.path) { S.pic = r.path; loadPics(); predict(); } };
+$("conf").addEventListener("input", () => { $("confV").textContent = (+$("conf").value).toFixed(2); if (S.pred) drawPic(); });
+$("showLabels").addEventListener("change", () => S.pred && drawPic());
+async function predict() {
+  if (!S.pic) return;
+  $("picName").textContent = base(S.pic);
+  if (!S.run) { $("picInfo").textContent = "train a model first"; $("stage").innerHTML = `<img src="${fileUrl(S.pic)}" style="max-width:100%;max-height:100%">`; return; }
+  $("picInfo").textContent = S.looked ? "looking…" : "looking… the first picture takes ~15 s while the graphics card warms up";
+  try {
+    const r = await call("POST", "/api/predict", { model: S.run.dir + "\\best.vfm", image: S.pic, conf: 0.05 });
+    S.pred = r; S.looked = true; drawPic();
+  } catch (e) { $("picInfo").textContent = ""; toast(e.message, true); }
+}
+const COLORS = ["#f0b429", "#4aa3ff", "#3ddc84", "#ff8fab", "#b197fc", "#63e6be"];
+function drawPic() {
+  const r = S.pred, c = +$("conf").value;
+  const found = r.found.filter((f) => f.score >= c);
+  const st = $("stage"); const W = st.clientWidth, H = st.clientHeight;
+  const k = Math.min(W / r.w, H / r.h); const sw = Math.max(1.5, 2 / k);
+  let g = `<image href="${fileUrl(S.pic)}" width="${r.w}" height="${r.h}"/>`;
+  if ($("showLabels").checked) for (const l of r.labels) { const b = l.box; g += `<rect x="${b[0]}" y="${b[1]}" width="${b[2] - b[0]}" height="${b[3] - b[1]}" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-dasharray="${6 / k} ${4 / k}" stroke-width="${sw}"/>`; }
+  for (const f of found) {
+    const b = f.box, col = COLORS[f.c % COLORS.length];
+    g += `<rect x="${b[0]}" y="${b[1]}" width="${b[2] - b[0]}" height="${b[3] - b[1]}" fill="none" stroke="${col}" stroke-width="${sw * 1.4}" rx="${2 / k}"/>`;
+    g += `<text x="${b[0]}" y="${b[1] - 4 / k}" fill="${col}" font-size="${12 / k}" font-weight="600">${esc(f.cls)} ${f.score.toFixed(2)}</text>`;
+  }
+  st.innerHTML = `<svg viewBox="0 0 ${r.w} ${r.h}" width="${r.w * k}" height="${r.h * k}">${g}</svg>`;
+  $("picInfo").textContent = `${found.length} found · ${r.labels.length} labelled · ${r.ms} ms`;
+  $("foundN").textContent = found.length;
+  $("foundRows").innerHTML = found.map((f) => `<tr><td><i class="sw" style="background:${COLORS[f.c % COLORS.length]}"></i>${esc(f.cls)}</td><td>${Math.round(f.box[2] - f.box[0])}×${Math.round(f.box[3] - f.box[1])}</td><td>${f.score.toFixed(3)}</td></tr>`).join("") || '<tr><td class="muted">nothing above the confidence</td></tr>';
+}
+function renderVs() {
+  const vs = S.run && S.run.vs;
+  if (!vs) { $("vsRows").innerHTML = '<tr><td colspan="3" class="muted">Not run yet for this model.</td></tr>'; $("vsWhen").textContent = ""; return; }
+  const a = vs.current, b = vs.forge;
+  const row = (name, fa, fb, better) => {
+    const cls = a ? (better(b, a) ? "good" : better(a, b) ? "badv" : "") : "";
+    return `<tr><td>${name}</td><td class="muted">${a ? fa(a) : "—"}</td><td class="${cls}">${fb(b)}</td></tr>`;
+  };
+  $("vsRows").innerHTML = [
+    row("Checks learned", (x) => `${x.learned} / ${x.checks}`, (x) => `${x.learned} / ${x.checks}`, (p, q) => p.learned > q.learned),
+    row("Found on good pictures", (x) => `${(x.found_share * 100).toFixed(1)} %`, (x) => `${(x.found_share * 100).toFixed(1)} %`, (p, q) => p.found_share > q.found_share + 1e-9),
+    row("Lowest confidence", (x) => f3(x.conf_min), (x) => f3(x.conf_min), (p, q) => p.conf_min > q.conf_min + 1e-9),
+    row("Missing parts caught", (x) => `${x.missing_caught} / ${x.missing_tried}`, (x) => `${x.missing_caught} / ${x.missing_tried}`, (p, q) => p.missing_caught / Math.max(1, p.missing_tried) > q.missing_caught / Math.max(1, q.missing_tried) + 1e-9),
+    row("Test time", (x) => `${Math.round(x.seconds)} s`, (x) => `${Math.round(x.seconds)} s`, (p, q) => p.seconds < q.seconds * 0.8),
+  ].join("");
+  $("vsWhen").textContent = new Date(vs.time * 1000).toLocaleString();
+  $("vsText").textContent = b.not_learned && b.not_learned.length ? "Not learned: " + b.not_learned.join(", ") : "Every check learned.";
+}
+$("vsBtn").onclick = async () => {
+  if (!S.run) { toast("Train a model first.", true); return; }
+  try { await call("POST", "/api/vscheck", { run: S.run.dir, data: S.dsPath || S.settings.data }); $("vsBtn").disabled = true; $("vsText").textContent = "Starting Vision Station…"; startPoll(); }
+  catch (e) { toast(e.message, true); }
+};
+
+// ---------------------------------------------------------------- export
+function renderExport() {
+  const r = S.run, h = r && r.header;
+  $("exInfo").innerHTML = h ? [
+    ["Model", esc(r.name)], ["Folder", `<span class="mono">${esc(r.dir)}</span>`], ["Network", `${esc(h.spec.size)} · ${h.imgsz} px input`],
+    ["Classes", esc(h.names.join(", "))], ["Best epoch", `${h.epoch} · mAP50-95 ${f3(h.metrics.map)}`], ["ONNX", r.onnx ? `<span class="mono">${esc(r.dir)}\\best.onnx</span>` : "not exported yet"],
+  ].map(([k, v]) => `<tr><td>${k}</td><td style="text-align:left">${v}</td></tr>`).join("") : '<tr><td class="muted">Train a model first.</td></tr>';
+  $("exBtn").disabled = !h;
+}
+$("exBtn").onclick = async () => {
+  try { const r = await call("POST", "/api/export", { model: S.run.dir + "\\best.vfm" }); $("exText").innerHTML = `Written <span class="mono">${esc(r.onnx)}</span> · ${(r.bytes / 1e6).toFixed(1)} MB`; await loadRuns(S.run.dir); }
+  catch (e) { toast(e.message, true); }
+};
+
+// ---------------------------------------------------------------- start
+(async function init() {
+  const st = await call("GET", "/api/state");
+  S.settings = st.settings; S.job = st.job;
+  $("topDev").textContent = /Vulkan/.test(st.device) ? "GPU · Vulkan" : /Wgpu/.test(st.device) ? "GPU · wgpu" : "CPU";
+  fillSettings();
+  if (S.settings.data) await useData(S.settings.data).catch(() => {});
+  await loadRuns();
+  status(); drawChart();
+  if (st.job) { S.next = 0; startPoll(); }
+  const q = new URLSearchParams(location.search);
+  if (q.get("pic") != null && S.pics) S.pic = S.pics[+q.get("pic")] || null;
+  if (q.get("view")) show(q.get("view"));
+})();
+</script>
+</body>
+</html>

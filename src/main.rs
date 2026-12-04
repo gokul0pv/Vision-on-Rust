@@ -1,0 +1,214 @@
+mod assign;
+mod data;
+mod eval;
+mod model;
+mod onnx;
+mod server;
+mod train;
+mod weights;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+const HELP: &str = "vforge - train and run an own object detector
+
+  vforge [ui] [--browser]        the window (no arguments: the window)
+  vforge train --data <folder|data.yaml> --out <folder> [--size t|n|s|m|l] [--imgsz 640]
+               [--epochs 60] [--batch 16] [--lr 0.002] [--patience 15] [--start model.vfm]
+  vforge val --model best.vfm --data <folder|data.yaml>
+  vforge predict --model best.vfm --image pic.png [--conf 0.25]
+  vforge export --model best.vfm [--out model.onnx]
+  vforge bench [--size n] [--imgsz 640] [--batch 16]
+
+VFORGE_DEVICE = vulkan (default) | wgpu | cpu";
+
+fn args() -> (String, HashMap<String, String>) {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = a.first().cloned().unwrap_or_default();
+    let mut m = HashMap::new();
+    let mut i = 1;
+    while i < a.len() {
+        if let Some(k) = a[i].strip_prefix("--") {
+            let v = a.get(i + 1).filter(|v| !v.starts_with("--")).cloned();
+            i += if v.is_some() { 2 } else { 1 };
+            m.insert(k.to_string(), v.unwrap_or_else(|| "1".into()));
+        } else {
+            i += 1;
+        }
+    }
+    (cmd, m)
+}
+
+fn get<T: std::str::FromStr>(m: &HashMap<String, String>, k: &str, d: T) -> T {
+    m.get(k).and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+
+fn main() {
+    let (cmd, m) = args();
+    let r = match cmd.as_str() {
+        "train" => cmd_train(&m),
+        "val" => cmd_val(&m),
+        "predict" => cmd_predict(&m),
+        "bench" => cmd_bench(&m),
+        "export" => cmd_export(&m),
+        "augshow" => cmd_augshow(&m),
+        "" | "ui" => server::run(m.contains_key("browser")),
+        _ => {
+            println!("{HELP}");
+            Ok(())
+        }
+    };
+    if let Err(e) = r {
+        train::say(serde_json::json!({"t": "error", "message": e}));
+        std::process::exit(1);
+    }
+}
+
+fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {
+    let mut aug = data::Aug::default();
+    aug.mosaic = get(m, "mosaic", aug.mosaic);
+    aug.scale = get(m, "scale", aug.scale);
+    aug.degrees = get(m, "degrees", aug.degrees);
+    aug.translate = get(m, "translate", aug.translate);
+    aug.hsv_v = get(m, "hsv_v", aug.hsv_v);
+    aug.hsv_s = get(m, "hsv_s", aug.hsv_s);
+    aug.fliplr = get(m, "fliplr", aug.fliplr);
+    aug.erase = get(m, "erase", aug.erase);
+    let epochs = get(m, "epochs", 60usize);
+    let cfg = train::TrainCfg {
+        data: PathBuf::from(m.get("data").ok_or("--data is needed")?),
+        out: PathBuf::from(m.get("out").ok_or("--out is needed")?),
+        size: get(m, "size", "n".to_string()),
+        imgsz: get(m, "imgsz", 640usize),
+        epochs,
+        batch: get(m, "batch", 16usize),
+        lr: get(m, "lr", 0.002f64),
+        patience: get(m, "patience", 15usize),
+        seed: get(m, "seed", 0u64),
+        close_mosaic: get(m, "close_mosaic", (epochs / 5).clamp(1, 10)),
+        aug,
+        box_w: get(m, "box", 7.5f64),
+        cls_w: get(m, "cls", 0.5f64),
+        start: m.get("start").map(PathBuf::from),
+        max_minutes: get(m, "max_minutes", 0f64),
+    };
+    if cfg.imgsz % 32 != 0 {
+        return Err("--imgsz must be a multiple of 32".into());
+    }
+    let t = std::time::Instant::now();
+    let best = train::train(&cfg)?;
+    train::say(serde_json::json!({"t": "export", "path": ""}));
+    let onnx = export_onnx(&cfg.out.join("best.vfm"), &cfg.out.join("best.onnx"))?;
+    train::say(serde_json::json!({"t": "done", "metrics": best, "model": cfg.out.join("best.vfm"), "onnx": onnx,
+                                  "seconds": (t.elapsed().as_secs_f64() * 10.0).round() / 10.0}));
+    Ok(())
+}
+
+fn cmd_val(m: &HashMap<String, String>) -> Result<(), String> {
+    let dev = train::device();
+    let (h, net) = weights::load(&PathBuf::from(m.get("model").ok_or("--model is needed")?), &dev).map_err(|e| e.to_string())?;
+    let ds = data::load(&PathBuf::from(m.get("data").ok_or("--data is needed")?), h.imgsz)?;
+    let t = std::time::Instant::now();
+    let met = train::validate(&net, &ds, &dev, 8);
+    train::say(serde_json::json!({"t": "val", "metrics": met, "pictures": ds.val.len(), "seconds": t.elapsed().as_secs_f64()}));
+    Ok(())
+}
+
+fn cmd_predict(m: &HashMap<String, String>) -> Result<(), String> {
+    let dev = train::device();
+    let (h, net) = weights::load(&PathBuf::from(m.get("model").ok_or("--model is needed")?), &dev).map_err(|e| e.to_string())?;
+    let img = image::open(m.get("image").ok_or("--image is needed")?).map_err(|e| e.to_string())?.to_rgb8();
+    let (buf, r) = data::letterbox(&img, h.imgsz);
+    let conf = get(m, "conf", 0.25f32);
+    let t = std::time::Instant::now();
+    let dets = train::predict_set(&net, &[buf.as_slice()], h.imgsz, &dev, h.names.len(), conf, 1).remove(0);
+    let out: Vec<_> = dets
+        .iter()
+        .map(|d| serde_json::json!({"cls": h.names[d.cls], "score": d.score,
+                                    "box": [d.x1 / r, d.y1 / r, d.x2 / r, d.y2 / r]}))
+        .collect();
+    train::say(serde_json::json!({"t": "predict", "found": out, "ms": t.elapsed().as_millis()}));
+    Ok(())
+}
+
+fn cmd_bench(m: &HashMap<String, String>) -> Result<(), String> {
+    use burn::prelude::*;
+    let size: String = get(m, "size", "n".to_string());
+    let s = get(m, "imgsz", 640usize);
+    let b = get(m, "batch", 16usize);
+    let base = train::device();
+    let dev = base.clone().autodiff();
+    let net = model::Net::new(&model::NetSpec::new(&size, 2), &dev);
+    println!("device {base:?}, size {size}, params {}", net.num_params());
+    let mut optim = burn::optim::AdamWConfig::new().init();
+    let mut net = net;
+    for i in 0..12 {
+        let t = std::time::Instant::now();
+        let x = Tensor::<4>::random([b, 3, s, s], burn::tensor::Distribution::Uniform(0.0, 1.0), &dev);
+        let (d, c) = net.forward(x);
+        let loss = d.mean() + c.mean();
+        let g = burn::optim::GradientsParams::from_grads(loss.backward(), &net);
+        net = optim.step(1e-3, net, g);
+        let v: f32 = net.heads[0].co.weight.val().sum().into_scalar();
+        println!("step {i}: {:.0} ms ({v:.3})", t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let v = net.valid();
+    for i in 0..5 {
+        let t = std::time::Instant::now();
+        let x = Tensor::<4>::random([1, 3, s, s], burn::tensor::Distribution::Uniform(0.0, 1.0), &base);
+        let (d, _) = v.forward(x);
+        let _ = d.into_data();
+        println!("infer {i}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(())
+}
+
+fn export_onnx(model: &std::path::Path, out: &std::path::Path) -> Result<PathBuf, String> {
+    let dev = burn::prelude::Device::ndarray();
+    let (h, net) = weights::load(model, &dev).map_err(|e| e.to_string())?;
+    onnx::export(&net, h.imgsz, h.names.len(), out).map_err(|e| e.to_string())?;
+    Ok(out.to_path_buf())
+}
+
+fn cmd_export(m: &HashMap<String, String>) -> Result<(), String> {
+    let model = PathBuf::from(m.get("model").ok_or("--model is needed")?);
+    let out = m.get("out").map(PathBuf::from).unwrap_or_else(|| model.with_extension("onnx"));
+    let p = export_onnx(&model, &out)?;
+    train::say(serde_json::json!({"t": "export", "path": p}));
+    Ok(())
+}
+
+/// Write a few augmented training pictures with their boxes drawn, to look at.
+fn cmd_augshow(m: &HashMap<String, String>) -> Result<(), String> {
+    let s = get(m, "imgsz", 640usize);
+    let ds = data::load(&PathBuf::from(m.get("data").ok_or("--data is needed")?), s)?;
+    let out = PathBuf::from(m.get("out").ok_or("--out is needed")?);
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut a = data::Aug::default();
+    a.erase = get(m, "erase", 0.5f32);
+    let n = get(m, "n", 8usize);
+    let mut buf = vec![0f32; 3 * s * s];
+    for i in 0..n {
+        let idx = (i * 7919) % ds.train.len();
+        let boxes = data::example(&ds.train, idx, i as u64 + 1, &a, i % 2 == 0, s, &mut buf);
+        let mut img = image::RgbImage::new(s as u32, s as u32);
+        for (j, p) in img.pixels_mut().enumerate() {
+            *p = image::Rgb([(buf[j] * 255.0) as u8, (buf[s * s + j] * 255.0) as u8, (buf[2 * s * s + j] * 255.0) as u8]);
+        }
+        for b in &boxes {
+            let c = if b[0] as usize == 0 { image::Rgb([0, 255, 0]) } else { image::Rgb([255, 0, 255]) };
+            let (x1, y1) = (b[1].max(0.0) as u32, b[2].max(0.0) as u32);
+            let (x2, y2) = ((b[3] as u32).min(s as u32 - 1), (b[4] as u32).min(s as u32 - 1));
+            for x in x1..=x2 {
+                img.put_pixel(x, y1, c);
+                img.put_pixel(x, y2, c);
+            }
+            for y in y1..=y2 {
+                img.put_pixel(x1, y, c);
+                img.put_pixel(x2, y, c);
+            }
+        }
+        img.save(out.join(format!("aug_{i}.png"))).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

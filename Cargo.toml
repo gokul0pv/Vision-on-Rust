@@ -1,0 +1,46 @@
+[package]
+name = "vision-forge"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Own object detector: training + inference in Rust, no Ultralytics code or weights"
+
+[[bin]]
+name = "vforge"
+path = "src/main.rs"
+
+[dependencies]
+burn = { version = "=0.22.1", default-features = false, features = ["std", "optim", "autodiff", "vulkan", "wgpu", "ndarray", "autotune", "fusion"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+rfd = "0.15"
+tao = "0.30"
+wry = "0.47"
+
+# burn 0.22.1 was released with cubecl 0.11.1; 0.11.4 breaks its fill kernel
+cubecl = { version = "=0.11.1", default-features = false }
+cubecl-common = { version = "=0.11.1", default-features = false }
+cubecl-core = { version = "=0.11.1", default-features = false }
+cubecl-environment = { version = "=0.11.1", default-features = false }
+cubecl-ir = { version = "=0.11.1", default-features = false }
+cubecl-macros = { version = "=0.11.1", default-features = false }
+cubecl-macros-internal = { version = "=0.11.1", default-features = false }
+cubecl-monitoring = { version = "=0.11.1", default-features = false }
+cubecl-opt = { version = "=0.11.1", default-features = false }
+cubecl-runtime = { version = "=0.11.1", default-features = false }
+cubecl-server = { version = "=0.11.1", default-features = false }
+cubecl-spirv = { version = "=0.11.1", default-features = false }
+cubecl-std = { version = "=0.11.1", default-features = false }
+cubecl-wgpu = { version = "=0.11.1", default-features = false }
+cubecl-zspace = { version = "=0.11.1", default-features = false }
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = "symbols"          # 240 MB -> 137 MB
+
+[profile.dev.package."*"]
+opt-level = 2

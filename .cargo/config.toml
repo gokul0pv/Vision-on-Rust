@@ -1,0 +1,5 @@
+# GNU ld's --gc-sections drops the link sections that pliron (burn's GPU
+# kernel compiler) registers its type interfaces in -> "Expected type ... to
+# implement dyn MaybeVectorizedType" on the first GPU kernel.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-Wl,--no-gc-sections"]
