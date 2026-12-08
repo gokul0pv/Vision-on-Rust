@@ -108,6 +108,7 @@ fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {
     aug.hsv_s = get(m, "hsv_s", aug.hsv_s);
     aug.fliplr = get(m, "fliplr", aug.fliplr);
     aug.erase = get(m, "erase", aug.erase);
+    aug.rot_p = get(m, "rot_p", aug.rot_p);
     let epochs = get(m, "epochs", 60usize);
     let cfg = train::TrainCfg {
         data: PathBuf::from(m.get("data").ok_or("--data is needed")?),

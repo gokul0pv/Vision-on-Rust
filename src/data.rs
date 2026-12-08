@@ -39,11 +39,15 @@ pub struct Aug {
     /// Share of objects painted out (and unlabelled): a network trained from
     /// scratch must be shown what a missing part looks like.
     pub erase: f32,
+    /// Share of pictures turned to any angle (-45..45; parts lie both ways
+    /// round already) instead of +-degrees: a network shown only straight
+    /// boards finds nothing on a board placed at 30 degrees.
+    pub rot_p: f32,
 }
 
 impl Default for Aug {
     fn default() -> Self {
-        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, erase: 0.1 }
+        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, erase: 0.1, rot_p: 0.0 }
     }
 }
 
@@ -318,7 +322,8 @@ fn mosaic(set: &[Sample], idx: usize, rng: &mut Rng, s: usize) -> (Vec<u8>, Vec<
 /// Scale, turn and shift about the centre; colour gains; CHW floats 0..1.
 fn warp(img: &[u8], boxes: &[[f32; 5]], rng: &mut Rng, a: &Aug, s: usize, out: &mut [f32]) -> Vec<[f32; 5]> {
     let sc = rng.range(1.0 - a.scale, 1.0 + a.scale);
-    let ang = rng.range(-a.degrees, a.degrees).to_radians();
+    let lim = if a.rot_p > 0.0 && rng.f() < a.rot_p { 45f32.max(a.degrees) } else { a.degrees };
+    let ang = rng.range(-lim, lim).to_radians();
     let tx = rng.range(-a.translate, a.translate) * s as f32;
     let ty = rng.range(-a.translate, a.translate) * s as f32;
     let flip = rng.f() < a.fliplr;
