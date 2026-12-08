@@ -19,6 +19,7 @@ tiny_http = "0.12"
 rfd = "0.15"
 tao = "0.30"
 wry = "0.47"
+env_logger = { version = "0.11", default-features = false }
 
 # burn 0.22.1 was released with cubecl 0.11.1; 0.11.4 breaks its fill kernel
 cubecl = { version = "=0.11.1", default-features = false }
@@ -50,3 +51,6 @@ opt-level = 2
 # toolchain. Kernels go through CUDA C++ and NVRTC instead. See vendor/README.md.
 [patch.crates-io]
 cubecl-cuda = { path = "vendor/cubecl-cuda" }
+# cubecl-environment: kernel/autotune disk cache opened without the
+# multi-process WAL on Windows (unsupported there: the cache stayed empty).
+cubecl-environment = { path = "vendor/cubecl-environment" }

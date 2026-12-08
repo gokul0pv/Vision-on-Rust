@@ -53,6 +53,10 @@ fn main() {
             unsafe { std::env::set_var("CUDA_PATH", d) };
         }
     }
+    // VFORGE_LOG=warn (or debug, ...) shows burn/cubecl's own log on stderr,
+    // e.g. why a kernel cache write was refused; stdout stays the JSON stream
+    env_logger::Builder::from_env(env_logger::Env::new().filter_or("VFORGE_LOG", "off")).init();
+    kernel_cache();
     let (cmd, m) = args();
     let r = match cmd.as_str() {
         "train" => cmd_train(&m),
@@ -71,6 +75,27 @@ fn main() {
         train::say(serde_json::json!({"t": "error", "message": e}));
         std::process::exit(1);
     }
+}
+
+/// Keep compiled GPU kernels and autotune results on disk
+/// (%LOCALAPPDATA%\cubecl), so a run after the first starts in seconds: a
+/// 12-step bench took 115 s cold and 9 s warm on Vulkan, 1186 s and 18 s on
+/// CUDA. Vision Station starts vforge in the run's own folder, where no
+/// cubecl.toml is found, so it is set here; a cubecl.toml / burn.toml found
+/// the usual way (working folder and its parents) still wins.
+fn kernel_cache() {
+    use cubecl_runtime::config::{CubeClRuntimeConfig, RuntimeConfig, cache::CacheConfig};
+    let names: Vec<&str> = CubeClRuntimeConfig::file_names().iter().copied()
+        .chain(CubeClRuntimeConfig::section_file_names().iter().map(|(f, _)| *f)).collect();
+    let found = std::env::current_dir().ok()
+        .is_some_and(|d| d.ancestors().any(|a| names.iter().any(|n| a.join(n).is_file())));
+    if found {
+        return;
+    }
+    let mut c = CubeClRuntimeConfig::default();
+    c.compilation.cache = true;
+    c.environment.path = CacheConfig::Global;
+    CubeClRuntimeConfig::try_set(c.override_from_env());
 }
 
 fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {

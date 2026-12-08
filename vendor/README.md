@@ -21,6 +21,27 @@ Compare with the crates.io source to see the exact diff.
   NVIDIA's PyPI wheel `nvidia-cuda-nvrtc` 13.3.x. Pick a version no newer
   than the driver's CUDA version (`nvidia-smi`).
 - A `cuda\include` folder beside the exe, holding the `include` trees of the
-  wheels `nvidia-cuda-runtime` and `nvidia-cuda-cccl` 13.3.x. The exe sets
+  wheels `nvidia-cuda-runtime`, `nvidia-cuda-cccl` and `nvidia-cuda-crt`
+  13.3.x (CUDA 13 moved the `crt/` headers, e.g. `crt/mma.h`, into their own
+  wheel; without them the first matrix kernel fails to compile). The exe sets
   `CUDA_PATH` to it when `CUDA_PATH` is not already set.
 - `VFORGE_DEVICE=cuda` selects the backend.
+
+# vendor/cubecl-environment
+
+[cubecl-environment](https://github.com/tracel-ai/cubecl) 0.11.1 (MIT OR
+Apache-2.0), patched in `Cargo.toml` through `[patch.crates-io]`.
+
+**The change:** `src/persistence/turso.rs`, `open_database`: the cache
+database is opened with `experimental_multiprocess_wal(!cfg!(windows))`
+instead of `true`.
+
+**Why:** Turso's Windows IO backend does not support the multi-process WAL.
+Every open fell back to read-only on an empty file and failed with "no such
+table: meta", so compiled kernels and autotune results were kept in memory
+only. A CUDA run then compiled its kernels (about 20 minutes) every time.
+`VFORGE_LOG=warn` shows such cache messages on stderr.
+
+**Cache location:** `cubecl.toml` beside the exe (or in the working
+directory) with `[compilation] cache = true` and `[environment] path =
+"global"` puts it in `%LOCALAPPDATA%\cubecl`.

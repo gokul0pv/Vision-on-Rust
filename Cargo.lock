@@ -1973,8 +1973,6 @@ dependencies = [
 [[package]]
 name = "cubecl-environment"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f565ed728f9de5ccea6c83ffd26469490e4c40c2e16f59ea7696368ee88838"
 dependencies = [
  "async-channel",
  "backtrace",
@@ -8323,6 +8321,7 @@ dependencies = [
  "cubecl-std",
  "cubecl-wgpu",
  "cubecl-zspace",
+ "env_logger",
  "image",
  "rayon",
  "rfd",
