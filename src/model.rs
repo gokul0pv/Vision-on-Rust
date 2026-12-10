@@ -3,15 +3,19 @@
 //!
 //! Every box is predicted from a grid point as its distances to the four
 //! sides (left, top, right, bottom); every class as an independent logit.
+//! The distances are either one number each, or (reg_max > 0) a spread over
+//! reg_max steps of one stride whose mean is the distance (Generalized Focal
+//! Loss: sharper edges). A rotated-box network (obb) also gives each point
+//! an angle, and its distances are measured along the box's own sides.
 //! Written for this project from the published ideas (CSPNet, PANet, FCOS,
-//! TOOD); no code or weights from other detectors.
+//! TOOD, GFL, ProbIoU); no code or weights from other detectors.
 
 use burn::module::Param;
 use burn::nn::conv::{Conv2d, Conv2dConfig};
 use burn::nn::pool::{MaxPool2d, MaxPool2dConfig};
 use burn::nn::{BatchNorm, BatchNormConfig, PaddingConfig2d};
 use burn::prelude::*;
-use burn::tensor::activation::{silu, softplus};
+use burn::tensor::activation::{sigmoid, silu, softmax, softplus};
 use burn::tensor::module::interpolate;
 use burn::tensor::ops::{InterpolateMode, InterpolateOptions};
 use serde::{Deserialize, Serialize};
@@ -27,6 +31,12 @@ pub struct NetSpec {
     pub widths: [usize; 5],
     pub depths: [usize; 4],
     pub head: usize,
+    /// steps of the distance spread; 0 = one number per side (older models)
+    #[serde(default)]
+    pub reg_max: usize,
+    /// rotated boxes: an angle per grid point
+    #[serde(default)]
+    pub obb: bool,
 }
 
 impl NetSpec {
@@ -39,8 +49,22 @@ impl NetSpec {
             "l" => ([48, 96, 192, 384, 768], [2, 4, 4, 2], 160),
             other => panic!("unknown model size {other:?} (t, n, s, m, l)"),
         };
-        NetSpec { size: size.into(), nc, widths, depths, head }
+        NetSpec { size: size.into(), nc, widths, depths, head, reg_max: 0, obb: false }
     }
+    pub fn with_head(mut self, reg_max: usize, obb: bool) -> Self {
+        self.reg_max = reg_max;
+        self.obb = obb;
+        self
+    }
+    /// numbers per side the box branch gives
+    pub fn bins(&self) -> usize {
+        self.reg_max.max(1)
+    }
+}
+
+/// An angle logit as radians: -pi/4 .. 3pi/4 (every box has a name in it).
+pub fn angle_of(logit: Tensor<3>) -> Tensor<3> {
+    (sigmoid(logit) - 0.25).mul_scalar(std::f64::consts::PI)
 }
 
 // ------------------------------------------------------------------ blocks
@@ -146,7 +170,15 @@ impl Spp {
     }
 }
 
-/// One scale's head: a box branch and a class branch.
+/// The angle branch of a rotated-box head.
+#[derive(Module, Debug)]
+pub struct AngleBranch {
+    pub a1: Cba,
+    pub a2: Cba,
+    pub ao: Conv2d,
+}
+
+/// One scale's head: a box branch and a class branch (and an angle branch).
 #[derive(Module, Debug)]
 pub struct Head {
     pub b1: Cba,
@@ -155,14 +187,15 @@ pub struct Head {
     pub c1: Cba,
     pub c2: Cba,
     pub co: Conv2d,
+    pub ang: Option<AngleBranch>,
 }
 
 impl Head {
-    fn new(cin: usize, h: usize, nc: usize, d: &Device) -> Self {
-        let mut bo = Conv2dConfig::new([h, 4], [1, 1]).init(d);
+    fn new(cin: usize, h: usize, nc: usize, bins: usize, obb: bool, ha: usize, d: &Device) -> Self {
+        let mut bo = Conv2dConfig::new([h, 4 * bins], [1, 1]).init(d);
         let mut co = Conv2dConfig::new([h, nc], [1, 1]).init(d);
         // distances start near one stride; classes near the prior
-        bo.bias = Some(Param::from_tensor(Tensor::full([4], 1.0, d)));
+        bo.bias = Some(Param::from_tensor(Tensor::full([4 * bins], 1.0, d)));
         let b = -((1.0 - PRIOR) / PRIOR).ln();
         co.bias = Some(Param::from_tensor(Tensor::full([nc], b, d)));
         Head {
@@ -172,13 +205,31 @@ impl Head {
             c1: Cba::new(cin, h, 3, 1, d),
             c2: Cba::new(h, h, 3, 1, d),
             co,
+            ang: obb.then(|| AngleBranch {
+                a1: Cba::new(cin, ha, 3, 1, d),
+                a2: Cba::new(ha, ha, 3, 1, d),
+                ao: Conv2dConfig::new([ha, 1], [1, 1]).init(d),
+            }),
         }
     }
-    fn forward(&self, x: Tensor<4>) -> (Tensor<4>, Tensor<4>) {
+    fn forward(&self, x: Tensor<4>) -> (Tensor<4>, Tensor<4>, Option<Tensor<4>>) {
         let b = self.bo.forward(self.b2.forward(self.b1.forward(x.clone())));
+        let a = self.ang.as_ref().map(|a| a.ao.forward(a.a2.forward(a.a1.forward(x.clone()))));
         let c = self.co.forward(self.c2.forward(self.c1.forward(x)));
-        (b, c)
+        (b, c, a)
     }
+}
+
+/// What the network gives for every grid point.
+pub struct Out {
+    /// [B, N, 4] distances to the sides, input pixels
+    pub dist: Tensor<3>,
+    /// [B, N, nc] class logits
+    pub logits: Tensor<3>,
+    /// [B, N, 4, reg_max] the distance spreads' logits (reg_max > 0)
+    pub spread: Option<Tensor<4>>,
+    /// [B, N, 1] angle, radians (obb)
+    pub angle: Option<Tensor<3>>,
 }
 
 // ------------------------------------------------------------------ network
@@ -204,6 +255,7 @@ pub struct Net {
     pub dn4: Cba,
     pub out5: Csp,
     pub heads: Vec<Head>,
+    pub reg_max: usize,
 }
 
 fn up2(x: Tensor<4>) -> Tensor<4> {
@@ -234,7 +286,11 @@ impl Net {
             out4: Csp::new(2 * w2, w3, n, false, d),
             dn4: Cba::new(w3, w3, 3, 2, d),
             out5: Csp::new(2 * w3, w4, n, false, d),
-            heads: [w2, w3, w4].iter().map(|&c| Head::new(c, spec.head, spec.nc, d)).collect(),
+            heads: [w2, w3, w4]
+                .iter()
+                .map(|&c| Head::new(c, spec.head, spec.nc, spec.bins(), spec.obb, (w2 / 4).max(16), d))
+                .collect(),
+            reg_max: spec.reg_max,
         }
     }
 
@@ -253,20 +309,42 @@ impl Net {
         [o3, o4, o5]
     }
 
-    /// (distances [B, N, 4] in input pixels, class logits [B, N, nc]); the N
-    /// grid points run scale by scale, row by row, as `anchors` lists them.
-    pub fn forward(&self, x: Tensor<4>) -> (Tensor<3>, Tensor<3>) {
+    /// Every grid point's output; the N grid points run scale by scale, row
+    /// by row, as `anchors` lists them.
+    pub fn forward(&self, x: Tensor<4>) -> Out {
         let feats = self.features(x);
+        let r = self.reg_max;
         let mut ds = Vec::with_capacity(3);
         let mut cs = Vec::with_capacity(3);
+        let mut sp = Vec::with_capacity(3);
+        let mut an = Vec::with_capacity(3);
         for ((f, head), s) in feats.into_iter().zip(self.heads.iter()).zip(STRIDES) {
-            let (b, c) = head.forward(f);
+            let (b, c, a) = head.forward(f);
             let [bn, _, h, w] = b.dims();
             let nc = c.dims()[1];
-            ds.push(softplus(b, 1.0).mul_scalar(s as f64).reshape([bn, 4, h * w]));
+            let dev = b.device();
+            if r > 0 {
+                // [B, 4R, H, W] -> [B, 4, R, HW]; the spread's mean, in strides
+                let l = b.reshape([bn, 4, r, h * w]);
+                let steps: Vec<f32> = (0..r).map(|i| i as f32).collect();
+                let proj = Tensor::<4>::from_data(TensorData::new(steps, [1, 1, r, 1]), &dev);
+                let d = (softmax(l.clone(), 2) * proj).sum_dim(2).reshape([bn, 4, h * w]);
+                ds.push(d.mul_scalar(s as f64));
+                sp.push(l.permute([0, 3, 1, 2])); // [B, HW, 4, R]
+            } else {
+                ds.push(softplus(b, 1.0).mul_scalar(s as f64).reshape([bn, 4, h * w]));
+            }
             cs.push(c.reshape([bn, nc, h * w]));
+            if let Some(a) = a {
+                an.push(a.reshape([bn, 1, h * w]));
+            }
         }
-        (Tensor::cat(ds, 2).swap_dims(1, 2), Tensor::cat(cs, 2).swap_dims(1, 2))
+        Out {
+            dist: Tensor::cat(ds, 2).swap_dims(1, 2),
+            logits: Tensor::cat(cs, 2).swap_dims(1, 2),
+            spread: (r > 0).then(|| Tensor::cat(sp, 1)),
+            angle: (!an.is_empty()).then(|| angle_of(Tensor::cat(an, 2).swap_dims(1, 2))),
+        }
     }
 }
 

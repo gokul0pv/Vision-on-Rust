@@ -1,6 +1,7 @@
 mod assign;
 mod data;
 mod eval;
+mod geom;
 mod model;
 mod onnx;
 mod server;
@@ -15,6 +16,9 @@ const HELP: &str = "vforge - train and run an own object detector
   vforge [ui] [--browser]        the window (no arguments: the window)
   vforge train --data <folder|data.yaml> --out <folder> [--size t|n|s|m|l] [--imgsz 640]
                [--epochs 60] [--batch 16] [--lr 0.002] [--patience 15] [--start model.vfm]
+               [--obb] rotated boxes (labels: class x1 y1 x2 y2 x3 y3 x4 y4)
+               [--reg_max 16] distance spread steps (0: one number per side)
+               [--rot_p 0.5 --flipud 0.5 --fliplr 0.5 --mosaic 1 --scale 0.5]
   vforge val --model best.vfm --data <folder|data.yaml>
   vforge predict --model best.vfm --image pic.png [--conf 0.25]
   vforge export --model best.vfm [--out model.onnx]
@@ -107,6 +111,7 @@ fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {
     aug.hsv_v = get(m, "hsv_v", aug.hsv_v);
     aug.hsv_s = get(m, "hsv_s", aug.hsv_s);
     aug.fliplr = get(m, "fliplr", aug.fliplr);
+    aug.flipud = get(m, "flipud", aug.flipud);
     aug.erase = get(m, "erase", aug.erase);
     aug.rot_p = get(m, "rot_p", aug.rot_p);
     let epochs = get(m, "epochs", 60usize);
@@ -124,6 +129,10 @@ fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {
         aug,
         box_w: get(m, "box", 7.5f64),
         cls_w: get(m, "cls", 0.5f64),
+        dfl_w: get(m, "dfl", 1.5f64),
+        ang_w: get(m, "angle", 1.0f64),
+        reg_max: get(m, "reg_max", 16usize),
+        obb: get(m, "obb", 0u8) == 1,
         start: m.get("start").map(PathBuf::from),
         max_minutes: get(m, "max_minutes", 0f64),
     };
@@ -160,7 +169,8 @@ fn cmd_predict(m: &HashMap<String, String>) -> Result<(), String> {
     let out: Vec<_> = dets
         .iter()
         .map(|d| serde_json::json!({"cls": h.names[d.cls], "score": d.score,
-                                    "box": [d.x1 / r, d.y1 / r, d.x2 / r, d.y2 / r]}))
+                                    "box": [d.x1 / r, d.y1 / r, d.x2 / r, d.y2 / r],
+                                    "rbox": [d.rb[0] / r, d.rb[1] / r, d.rb[2] / r, d.rb[3] / r, d.angle]}))
         .collect();
     train::say(serde_json::json!({"t": "predict", "found": out, "ms": t.elapsed().as_millis()}));
     Ok(())
@@ -173,15 +183,16 @@ fn cmd_bench(m: &HashMap<String, String>) -> Result<(), String> {
     let b = get(m, "batch", 16usize);
     let base = train::device();
     let dev = base.clone().autodiff();
-    let net = model::Net::new(&model::NetSpec::new(&size, 2), &dev);
+    let spec = model::NetSpec::new(&size, 2).with_head(get(m, "reg_max", 16usize), get(m, "obb", 0u8) == 1);
+    let net = model::Net::new(&spec, &dev);
     println!("device {base:?}, size {size}, params {}", net.num_params());
     let mut optim = burn::optim::AdamWConfig::new().init();
     let mut net = net;
     for i in 0..12 {
         let t = std::time::Instant::now();
         let x = Tensor::<4>::random([b, 3, s, s], burn::tensor::Distribution::Uniform(0.0, 1.0), &dev);
-        let (d, c) = net.forward(x);
-        let loss = d.mean() + c.mean();
+        let o = net.forward(x);
+        let loss = o.dist.mean() + o.logits.mean() + o.angle.map(|a| a.mean()).unwrap_or_else(|| Tensor::zeros([1], &dev));
         let g = burn::optim::GradientsParams::from_grads(loss.backward(), &net);
         net = optim.step(1e-3, net, g);
         let v: f32 = net.heads[0].co.weight.val().sum().into_scalar();
@@ -191,8 +202,8 @@ fn cmd_bench(m: &HashMap<String, String>) -> Result<(), String> {
     for i in 0..5 {
         let t = std::time::Instant::now();
         let x = Tensor::<4>::random([1, 3, s, s], burn::tensor::Distribution::Uniform(0.0, 1.0), &base);
-        let (d, _) = v.forward(x);
-        let _ = d.into_data();
+        let o = v.forward(x);
+        let _ = o.dist.into_data();
         println!("infer {i}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
     Ok(())
@@ -201,7 +212,7 @@ fn cmd_bench(m: &HashMap<String, String>) -> Result<(), String> {
 fn export_onnx(model: &std::path::Path, out: &std::path::Path) -> Result<PathBuf, String> {
     let dev = burn::prelude::Device::ndarray();
     let (h, net) = weights::load(model, &dev).map_err(|e| e.to_string())?;
-    onnx::export(&net, h.imgsz, h.names.len(), out).map_err(|e| e.to_string())?;
+    onnx::export(&net, &h.spec, h.imgsz, &h.names, out).map_err(|e| e.to_string())?;
     Ok(out.to_path_buf())
 }
 
@@ -221,6 +232,10 @@ fn cmd_augshow(m: &HashMap<String, String>) -> Result<(), String> {
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let mut a = data::Aug::default();
     a.erase = get(m, "erase", 0.5f32);
+    a.rot_p = get(m, "rot_p", 0.5f32);
+    a.flipud = get(m, "flipud", 0.5f32);
+    a.fliplr = get(m, "fliplr", 0.5f32);
+    a.mosaic = get(m, "mosaic", 1.0f32);
     let n = get(m, "n", 8usize);
     let mut buf = vec![0f32; 3 * s * s];
     for i in 0..n {
@@ -232,15 +247,18 @@ fn cmd_augshow(m: &HashMap<String, String>) -> Result<(), String> {
         }
         for b in &boxes {
             let c = if b[0] as usize == 0 { image::Rgb([0, 255, 0]) } else { image::Rgb([255, 0, 255]) };
-            let (x1, y1) = (b[1].max(0.0) as u32, b[2].max(0.0) as u32);
-            let (x2, y2) = ((b[3] as u32).min(s as u32 - 1), (b[4] as u32).min(s as u32 - 1));
-            for x in x1..=x2 {
-                img.put_pixel(x, y1, c);
-                img.put_pixel(x, y2, c);
-            }
-            for y in y1..=y2 {
-                img.put_pixel(x1, y, c);
-                img.put_pixel(x2, y, c);
+            // the turned box's four sides
+            let p = geom::corners(&b[1..6]);
+            for k in 0..4 {
+                let (a, e) = (p[k], p[(k + 1) % 4]);
+                let steps = ((e.0 - a.0).abs().max((e.1 - a.1).abs()) as usize).max(1);
+                for i in 0..=steps {
+                    let f = i as f32 / steps as f32;
+                    let (x, y) = (a.0 + f * (e.0 - a.0), a.1 + f * (e.1 - a.1));
+                    if x >= 0.0 && y >= 0.0 && (x as usize) < s && (y as usize) < s {
+                        img.put_pixel(x as u32, y as u32, c);
+                    }
+                }
             }
         }
         img.save(out.join(format!("aug_{i}.png"))).map_err(|e| e.to_string())?;

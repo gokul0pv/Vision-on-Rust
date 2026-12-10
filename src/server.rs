@@ -394,7 +394,7 @@ fn api(app: &Shared, method: &str, path: &str, query: &str, body: &Value) -> Res
             let out = model.with_extension("onnx");
             let dev = burn::prelude::Device::ndarray();
             let (h, net) = weights::load(&model, &dev).map_err(|e| e.to_string())?;
-            crate::onnx::export(&net, h.imgsz, h.names.len(), &out).map_err(|e| e.to_string())?;
+            crate::onnx::export(&net, &h.spec, h.imgsz, &h.names, &out).map_err(|e| e.to_string())?;
             let meta = json!({"classes": h.names, "imgsz": h.imgsz, "producer": "vision-on-rust", "metrics": h.metrics});
             let _ = std::fs::write(out.with_extension("json"), serde_json::to_string_pretty(&meta).unwrap());
             Ok(json!({"onnx": out, "bytes": std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0)}))
@@ -424,7 +424,7 @@ fn api(app: &Shared, method: &str, path: &str, query: &str, body: &Value) -> Res
             let h = read_header(&run.join("best.vfm")).ok_or("no trained model in that run")?;
             if !run.join("best.onnx").exists() {
                 let (hh, net) = weights::load(&run.join("best.vfm"), &burn::prelude::Device::ndarray()).map_err(|e| e.to_string())?;
-                crate::onnx::export(&net, hh.imgsz, hh.names.len(), &run.join("best.onnx")).map_err(|e| e.to_string())?;
+                crate::onnx::export(&net, &hh.spec, hh.imgsz, &hh.names, &run.join("best.onnx")).map_err(|e| e.to_string())?;
             }
             let mut cmd = Command::new(s(&st, "python"));
             cmd.arg("-u").arg(bridge_path()).arg("compare").arg(&state).arg(run.join("best.onnx")).arg(h.imgsz.to_string())

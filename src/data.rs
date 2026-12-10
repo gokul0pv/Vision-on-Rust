@@ -10,10 +10,21 @@ use std::path::{Path, PathBuf};
 
 pub const PAD: u8 = 114;
 
+use crate::geom;
+
+/// One object: class, centre x, centre y, width, height, angle (radians;
+/// 0 for an upright box) -- in the letterboxed picture's pixels.
+pub type Obj = [f32; 6];
+
+/// Upright x1, y1, x2, y2 round an object.
+pub fn env(o: &Obj) -> [f32; 4] {
+    geom::envelope(&o[1..6])
+}
+
 /// A picture letterboxed to the training size, and its boxes in its pixels.
 pub struct Sample {
     pub img: Vec<u8>, // S*S*3 RGB
-    pub boxes: Vec<[f32; 5]>, // class, x1, y1, x2, y2
+    pub boxes: Vec<Obj>,
     pub name: String,
     /// Only some objects are labelled (a label line `partial`): unlabelled
     /// places are not background, so they are left out of the class loss.
@@ -36,18 +47,20 @@ pub struct Aug {
     pub hsv_v: f32,
     pub hsv_s: f32,
     pub fliplr: f32,
+    pub flipud: f32,
     /// Share of objects painted out (and unlabelled): a network trained from
     /// scratch must be shown what a missing part looks like.
     pub erase: f32,
-    /// Share of pictures turned to any angle (-45..45; parts lie both ways
-    /// round already) instead of +-degrees: a network shown only straight
-    /// boards finds nothing on a board placed at 30 degrees.
+    /// Share of pictures turned to any angle (-180..180) instead of
+    /// +-degrees: a network shown only straight boards finds nothing on a
+    /// board placed at 30 degrees. Boxes turn with the picture exactly (a
+    /// rotated-box network learns them turned; an upright one their bounds).
     pub rot_p: f32,
 }
 
 impl Default for Aug {
     fn default() -> Self {
-        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, erase: 0.1, rot_p: 0.0 }
+        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, flipud: 0.0, erase: 0.1, rot_p: 0.0 }
     }
 }
 
@@ -227,19 +240,23 @@ fn load_split(images: &Path, size: usize, nc: usize) -> Result<Vec<Sample>, Stri
                     if v.len() < 5 || v[0] as usize >= nc {
                         continue;
                     }
-                    let (x1, y1, x2, y2) = if v.len() == 5 {
-                        (v[1] - v[3] / 2.0, v[2] - v[4] / 2.0, v[1] + v[3] / 2.0, v[2] + v[4] / 2.0)
-                    } else {
-                        // a polygon: its bounds
-                        let xs = v[1..].iter().step_by(2);
-                        let ys = v[2..].iter().step_by(2);
-                        (xs.clone().cloned().fold(f32::MAX, f32::min), ys.clone().cloned().fold(f32::MAX, f32::min),
-                         xs.cloned().fold(f32::MIN, f32::max), ys.cloned().fold(f32::MIN, f32::max))
-                    };
                     let (sx, sy) = (w as f32 * r, h as f32 * r);
-                    let b = [v[0], (x1 * sx).max(0.0), (y1 * sy).max(0.0), (x2 * sx).min(sx), (y2 * sy).min(sy)];
-                    if b[3] - b[1] >= 1.0 && b[4] - b[2] >= 1.0 {
-                        boxes.push(b);
+                    let rb = if v.len() == 5 {
+                        [v[1] * sx, v[2] * sy, v[3] * sx, v[4] * sy, 0.0]
+                    } else {
+                        // a polygon (four corners of a turned box): the box it outlines
+                        let pts: Vec<(f32, f32)> = v[1..].chunks_exact(2).map(|p| (p[0] * sx, p[1] * sy)).collect();
+                        if pts.len() == 4 {
+                            geom::from_points(&pts)
+                        } else {
+                            let e = geom::fit(&pts, 0.0);
+                            [e[0], e[1], e[2], e[3], e[4]]
+                        }
+                    };
+                    if let Some((b, _)) = geom::clip(&rb, 0.0, 0.0, sx, sy) {
+                        if b[2] >= 1.0 && b[3] >= 1.0 {
+                            boxes.push([v[0], b[0], b[1], b[2], b[3], b[4]]);
+                        }
                     }
                 }
             }
@@ -266,7 +283,7 @@ pub fn load(data: &Path, size: usize) -> Result<Dataset, String> {
 
 // ------------------------------------------------------------------ augmentation
 
-fn mosaic(set: &[Sample], idx: usize, rng: &mut Rng, s: usize) -> (Vec<u8>, Vec<[f32; 5]>) {
+fn mosaic(set: &[Sample], idx: usize, rng: &mut Rng, s: usize) -> (Vec<u8>, Vec<Obj>) {
     // four pictures on a 2S x 2S canvas, an S x S window cut from it: the
     // parts keep their size, only their surroundings change
     // partners of the same kind: a fully labelled picture never gets an
@@ -307,31 +324,36 @@ fn mosaic(set: &[Sample], idx: usize, rng: &mut Rng, s: usize) -> (Vec<u8>, Vec<
         }
         let (dx, dy) = ((qx - ox) as f32, (qy - oy) as f32);
         for b in &set[k].boxes {
-            let nb = [b[0], (b[1] + dx).max(x0 as f32), (b[2] + dy).max(y0 as f32),
-                      (b[3] + dx).min(x1 as f32), (b[4] + dy).min(y1 as f32)];
-            let area = (b[3] - b[1]) * (b[4] - b[2]);
-            let kept = (nb[3] - nb[1]).max(0.0) * (nb[4] - nb[2]).max(0.0);
-            if kept >= 0.4 * area && nb[3] - nb[1] >= 2.0 && nb[4] - nb[2] >= 2.0 {
-                boxes.push(nb);
+            let moved = [b[1] + dx, b[2] + dy, b[3], b[4], b[5]];
+            if let Some(o) = keep_inside(b[0], &moved, x0 as f32, y0 as f32, x1 as f32, y1 as f32) {
+                boxes.push(o);
             }
         }
     }
     (out, boxes)
 }
 
+/// An object cut by a window: what is left of it, when enough is left.
+fn keep_inside(c: f32, b: &[f32], x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Obj> {
+    let (r, kept) = geom::clip(b, x0, y0, x1, y1)?;
+    (kept >= 0.4 && r[2] >= 2.0 && r[3] >= 2.0).then(|| [c, r[0], r[1], r[2], r[3], r[4]])
+}
+
 /// Scale, turn and shift about the centre; colour gains; CHW floats 0..1.
-fn warp(img: &[u8], boxes: &[[f32; 5]], rng: &mut Rng, a: &Aug, s: usize, out: &mut [f32]) -> Vec<[f32; 5]> {
+fn warp(img: &[u8], boxes: &[Obj], rng: &mut Rng, a: &Aug, s: usize, out: &mut [f32]) -> Vec<Obj> {
     let sc = rng.range(1.0 - a.scale, 1.0 + a.scale);
-    let lim = if a.rot_p > 0.0 && rng.f() < a.rot_p { 45f32.max(a.degrees) } else { a.degrees };
+    let lim = if a.rot_p > 0.0 && rng.f() < a.rot_p { 180f32.max(a.degrees) } else { a.degrees };
     let ang = rng.range(-lim, lim).to_radians();
     let tx = rng.range(-a.translate, a.translate) * s as f32;
     let ty = rng.range(-a.translate, a.translate) * s as f32;
     let flip = rng.f() < a.fliplr;
+    let flipv = rng.f() < a.flipud;
     let c = s as f32 / 2.0;
     let (cs, sn) = (ang.cos() * sc, ang.sin() * sc);
-    // forward: p' = R*S*(p - c) + c + t ; x flipped first if asked
+    // forward: p' = R*S*(p - c) + c + t ; x / y flipped first if asked
     let fwd = |x: f32, y: f32| -> (f32, f32) {
         let x = if flip { s as f32 - x } else { x };
+        let y = if flipv { s as f32 - y } else { y };
         let (u, v) = (x - c, y - c);
         (cs * u - sn * v + c + tx, sn * u + cs * v + c + ty)
     };
@@ -351,9 +373,12 @@ fn warp(img: &[u8], boxes: &[[f32; 5]], rng: &mut Rng, a: &Aug, s: usize, out: &
             // inverse map
             let (u, v) = (x as f32 + 0.5 - c - tx, y as f32 + 0.5 - c - ty);
             let mut sx = (cs * u + sn * v) / det + c - 0.5;
-            let sy = (-sn * u + cs * v) / det + c - 0.5;
+            let mut sy = (-sn * u + cs * v) / det + c - 0.5;
             if flip {
                 sx = s as f32 - 1.0 - sx;
+            }
+            if flipv {
+                sy = s as f32 - 1.0 - sy;
             }
             let (mut pr, mut pg, mut pb) = (PAD as f32, PAD as f32, PAD as f32);
             if sx > -1.0 && sy > -1.0 && sx < s as f32 && sy < s as f32 {
@@ -387,18 +412,15 @@ fn warp(img: &[u8], boxes: &[[f32; 5]], rng: &mut Rng, a: &Aug, s: usize, out: &
             bb[x] = f(pb);
         }
     }
+    // a mirror turns an angle the other way; then the picture's turn adds to it
+    let mirror = flip != flipv;
     let mut out_boxes = Vec::new();
     for b in boxes {
-        let pts = [fwd(b[1], b[2]), fwd(b[3], b[2]), fwd(b[1], b[4]), fwd(b[3], b[4])];
-        let x1 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
-        let y1 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
-        let x2 = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
-        let y2 = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
-        let nb = [b[0], x1.max(0.0), y1.max(0.0), x2.min(s as f32), y2.min(s as f32)];
-        let area = (x2 - x1) * (y2 - y1);
-        let kept = (nb[3] - nb[1]).max(0.0) * (nb[4] - nb[2]).max(0.0);
-        if kept >= 0.4 * area && nb[3] - nb[1] >= 2.0 && nb[4] - nb[2] >= 2.0 {
-            out_boxes.push(nb);
+        let (cx, cy) = fwd(b[1], b[2]);
+        let a0 = if mirror { -b[5] } else { b[5] };
+        let nb = [cx, cy, b[3] * sc, b[4] * sc, a0 + ang];
+        if let Some(o) = keep_inside(b[0], &nb, 0.0, 0.0, s as f32, s as f32) {
+            out_boxes.push(o);
         }
     }
     out_boxes
@@ -414,13 +436,14 @@ fn overlap_share(a: &[f32], b: &[f32]) -> f32 {
 /// Paint some objects out and forget their labels: as a flat colour from
 /// around them, that colour with grain, or bare surface copied from a place
 /// with no object.
-fn erase(img: &mut [u8], boxes: &mut Vec<[f32; 5]>, rng: &mut Rng, share: f32, s: usize) {
+fn erase(img: &mut [u8], boxes: &mut Vec<Obj>, rng: &mut Rng, share: f32, s: usize) {
     if share <= 0.0 || boxes.is_empty() {
         return;
     }
-    let all = boxes.clone();
+    let all: Vec<[f32; 4]> = boxes.iter().map(env).collect();
     let mut gone: Vec<[f32; 4]> = Vec::new();
-    for b in &all {
+    for e in &all {
+        let b = [0.0, e[0], e[1], e[2], e[3]];
         if rng.f() >= share {
             continue;
         }
@@ -465,7 +488,7 @@ fn erase(img: &mut [u8], boxes: &mut Vec<[f32; 5]>, rng: &mut Rng, share: f32, s
                 let sx = rng.below(s - w);
                 let sy = rng.below(s - h);
                 let r = [sx as f32, sy as f32, (sx + w) as f32, (sy + h) as f32];
-                if all.iter().all(|o| overlap_share(&r, &o[1..5]) < 0.02 && overlap_share(&o[1..5], &r) < 0.02) {
+                if all.iter().all(|o| overlap_share(&r, o) < 0.02 && overlap_share(o, &r) < 0.02) {
                     src = Some((sx, sy));
                     break;
                 }
@@ -495,12 +518,12 @@ fn erase(img: &mut [u8], boxes: &mut Vec<[f32; 5]>, rng: &mut Rng, share: f32, s
     }
     if !gone.is_empty() {
         // an object mostly under a painted area is gone too
-        boxes.retain(|b| gone.iter().all(|g| overlap_share(g, &b[1..5]) < 0.5));
+        boxes.retain(|b| { let e = env(b); gone.iter().all(|g| overlap_share(g, &e) < 0.5) });
     }
 }
 
 /// One training example, augmented, into `out` (3*S*S floats).
-pub fn example(set: &[Sample], idx: usize, seed: u64, a: &Aug, use_mosaic: bool, s: usize, out: &mut [f32]) -> Vec<[f32; 5]> {
+pub fn example(set: &[Sample], idx: usize, seed: u64, a: &Aug, use_mosaic: bool, s: usize, out: &mut [f32]) -> Vec<Obj> {
     let mut rng = Rng::new(seed);
     let (mut img, mut boxes) = if use_mosaic && rng.f() < a.mosaic {
         mosaic(set, idx, &mut rng, s)
@@ -523,7 +546,7 @@ pub fn plain(img: &[u8], s: usize, out: &mut [f32]) {
 
 pub struct Batch {
     pub x: Vec<f32>,
-    pub boxes: Vec<Vec<[f32; 5]>>,
+    pub boxes: Vec<Vec<Obj>>,
     pub n: usize,
     pub partial: Vec<bool>,
 }
@@ -532,7 +555,7 @@ pub struct Batch {
 pub fn make_batch(set: &[Sample], ids: &[usize], seed: u64, a: &Aug, use_mosaic: bool, s: usize) -> Batch {
     let per = 3 * s * s;
     let mut x = vec![0f32; ids.len() * per];
-    let boxes: Vec<Vec<[f32; 5]>> = x
+    let boxes: Vec<Vec<Obj>> = x
         .par_chunks_mut(per)
         .zip(ids.par_iter().enumerate())
         .map(|(out, (j, &i))| example(set, i, seed.wrapping_add(j as u64 * 7919), a, use_mosaic, s, out))
