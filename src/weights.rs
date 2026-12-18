@@ -144,6 +144,39 @@ pub fn read(path: &std::path::Path) -> std::io::Result<(Header, Vec<(Vec<usize>,
     Ok((header, ts))
 }
 
+/// A starting model for a network with other classes: every tensor taken
+/// from the file except the class outputs, which start fresh (same network
+/// otherwise). Returns the net and how many tensors started fresh.
+pub fn load_adapt(path: &std::path::Path, spec: &NetSpec, device: &Device) -> std::io::Result<(Header, Net, usize)> {
+    let (h, ts) = read(path)?;
+    let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
+    let mut hs = h.spec.clone();
+    hs.nc = spec.nc;
+    if hs != *spec {
+        return Err(bad("the starting model is a different network"));
+    }
+    let net = Net::new(spec, device);
+    let want = shapes(&net);
+    if want.len() != ts.len() {
+        return Err(bad("model file does not fit its network"));
+    }
+    let fresh = want.iter().zip(&ts).filter(|(a, b)| **a != b.0).count();
+    // only the class outputs (weight + bias per scale) may differ
+    if fresh > 2 * net.heads.len() {
+        return Err(bad("model file does not fit its network"));
+    }
+    let net = map_floats(net, |i, t| {
+        if want[i] == ts[i].0 {
+            Tensor::from_data(TensorData::new(ts[i].1.clone(), [ts[i].1.len()]), &t.device())
+        } else {
+            // its fresh start, as a plain (leaf) tensor like the loaded ones
+            let d = t.device();
+            Tensor::from_data(t.into_data(), &d)
+        }
+    });
+    Ok((h, net.valid(), fresh))
+}
+
 pub fn load(path: &std::path::Path, device: &Device) -> std::io::Result<(Header, Net)> {
     let (h, ts) = read(path)?;
     let net = Net::new(&h.spec, device);

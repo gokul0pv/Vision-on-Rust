@@ -176,11 +176,14 @@ pub fn train(cfg: &TrainCfg) -> Result<Metrics, String> {
     let mut start_epoch = 0;
     let mut start = None;
     if let Some(p) = &cfg.start {
-        let (h, n) = weights::load(p, &dev).map_err(|e| e.to_string())?;
-        // a warm start keeps the starting model's head (older models: no spread)
+        let (h, _) = weights::read(p).map_err(|e| e.to_string())?;
+        // a warm start keeps the starting model's head (older models: no spread);
+        // a model of other classes (a general parts model) gives everything
+        // but its class outputs
         spec = spec.with_head(h.spec.reg_max, h.spec.obb);
-        if h.spec != spec {
-            return Err("the starting model is a different network".into());
+        let (_, n, fresh) = weights::load_adapt(p, &spec, &dev).map_err(|e| e.to_string())?;
+        if fresh > 0 {
+            say(json!({"t": "note", "start": "classes differ: class outputs start fresh", "fresh": fresh}));
         }
         start = Some(n);
     }

@@ -56,11 +56,16 @@ pub struct Aug {
     /// board placed at 30 degrees. Boxes turn with the picture exactly (a
     /// rotated-box network learns them turned; an upright one their bounds).
     pub rot_p: f32,
+    /// Red and blue gains each drawn from 1/(1+wb)..(1+wb): the camera's
+    /// white balance drifts (re-balanced, another program, a new lamp). A
+    /// job taught before its camera's gains were changed by 1.3x found
+    /// none of its parts (0.00) in the new colour.
+    pub wb: f32,
 }
 
 impl Default for Aug {
     fn default() -> Self {
-        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, flipud: 0.0, erase: 0.1, rot_p: 0.0 }
+        Aug { mosaic: 0.5, scale: 0.2, degrees: 2.0, translate: 0.05, hsv_v: 0.3, hsv_s: 0.4, fliplr: 0.0, flipud: 0.0, erase: 0.1, rot_p: 0.0, wb: 0.3 }
     }
 }
 
@@ -360,6 +365,8 @@ fn warp(img: &[u8], boxes: &[Obj], rng: &mut Rng, a: &Aug, s: usize, out: &mut [
     let det = cs * cs + sn * sn;
     let vg = rng.range(1.0 - a.hsv_v, 1.0 + a.hsv_v);
     let sg = rng.range(1.0 - a.hsv_s, 1.0 + a.hsv_s);
+    let lw = (1.0 + a.wb.max(0.0)).ln();
+    let (rg, bg) = (rng.range(-lw, lw).exp(), rng.range(-lw, lw).exp());
     let plane = s * s;
     let (r_out, rest) = out.split_at_mut(plane);
     let (g_out, b_out) = rest.split_at_mut(plane);
@@ -405,6 +412,7 @@ fn warp(img: &[u8], boxes: &[Obj], rng: &mut Rng, a: &Aug, s: usize, out: &mut [
                 }
                 (pr, pg, pb) = (acc[0], acc[1], acc[2]);
             }
+            let (pr, pb) = (pr * rg, pb * bg);
             let gray = 0.299 * pr + 0.587 * pg + 0.114 * pb;
             let f = |c: f32| ((gray + (c - gray) * sg) * vg).clamp(0.0, 255.0) / 255.0;
             rr[x] = f(pr);

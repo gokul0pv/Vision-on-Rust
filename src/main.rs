@@ -18,7 +18,7 @@ const HELP: &str = "vforge - train and run an own object detector
                [--epochs 60] [--batch 16] [--lr 0.002] [--patience 15] [--start model.vfm]
                [--obb] rotated boxes (labels: class x1 y1 x2 y2 x3 y3 x4 y4)
                [--reg_max 16] distance spread steps (0: one number per side)
-               [--rot_p 0.5 --flipud 0.5 --fliplr 0.5 --mosaic 1 --scale 0.5]
+               [--rot_p 0.5 --flipud 0.5 --fliplr 0.5 --mosaic 1 --scale 0.5 --wb 0.3]
   vforge val --model best.vfm --data <folder|data.yaml>
   vforge predict --model best.vfm --image pic.png [--conf 0.25]
   vforge export --model best.vfm [--out model.onnx]
@@ -110,6 +110,7 @@ fn cmd_train(m: &HashMap<String, String>) -> Result<(), String> {
     aug.translate = get(m, "translate", aug.translate);
     aug.hsv_v = get(m, "hsv_v", aug.hsv_v);
     aug.hsv_s = get(m, "hsv_s", aug.hsv_s);
+    aug.wb = get(m, "wb", aug.wb);
     aug.fliplr = get(m, "fliplr", aug.fliplr);
     aug.flipud = get(m, "flipud", aug.flipud);
     aug.erase = get(m, "erase", aug.erase);
